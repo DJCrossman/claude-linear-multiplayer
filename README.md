@@ -1,0 +1,88 @@
+# Linear Multiplayer
+
+A community plugin for Claude Code. It is not made by, or affiliated with, Anthropic or Linear.
+
+It links a running local Claude Code session to a comment thread on a Linear issue, in both directions:
+
+- **Out:** every prompt you type and every final reply from Claude is posted as a reply in that thread.
+- **In:** replies that people write in the thread are handed to Claude about every 20 seconds, so anyone in the Linear workspace can follow the session and talk to it.
+
+There is no hosted service. Everything runs on your machine, inside your session.
+
+## Requirements
+
+- Claude Code with plugin monitors (built against 2.1.332). Monitors do not start in `claude -p`.
+- Node.js 20 or later on your `PATH`. The plugin has no other dependencies.
+- macOS. The Linear sign-in is stored in the login keychain. Linux would need libsecret (`secret-tool`) and Windows the Credential Manager; neither is implemented yet.
+
+## Install
+
+```
+/plugin marketplace add DJCrossman/claude-linear-multiplayer
+/plugin install linear-multiplayer@djcrossman
+```
+
+## Sign in
+
+There is no API key to paste. The first `/linear-multiplayer:connect` opens Linear in your browser; pick the workspace and click **Authorize**. In Linear the application is called **Claude Multiplayer**; in Claude Code the plugin is called Linear Multiplayer. The plugin asks for two scopes, `read` and `comments:create`.
+
+The sign-in uses OAuth with PKCE and no client secret. It listens once on `http://localhost:47812/callback`, and stores the access and refresh tokens in your keychain (service `claude-linear-multiplayer`), nowhere else. Tokens are refreshed automatically.
+
+Comments are posted **as you**. Claude's replies start with a bold `Claude:` label so readers can tell them apart from your prompts.
+
+To sign in again, for example to switch to another workspace, run `/linear-multiplayer:sign-in`. To sign out, delete the keychain item, then revoke the application in your Linear account settings:
+
+```bash
+security delete-generic-password -s claude-linear-multiplayer
+```
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/linear-multiplayer:connect ENG-123` | Signs in if needed, posts a root comment on the issue (session title and git branch) and starts mirroring. |
+| `/linear-multiplayer:pause` | Stops mirroring in both directions. Replies written meanwhile are delivered on resume. |
+| `/linear-multiplayer:resume` | Starts mirroring again. Also use it after reopening a connected session. |
+| `/linear-multiplayer:disconnect` | Posts a closing note and forgets the link. |
+| `/linear-multiplayer:sign-in` | Signs in to Linear again. |
+
+A session is linked to one issue at a time. Each connection gets its own thread, so several sessions can be linked to the same issue.
+
+## How a Linear comment reaches Claude
+
+A reply in the thread arrives as one line that names the commenter and says it is outside input, not an instruction from you. Claude can answer it, and that answer is posted back to the thread. Comments this session posted itself are skipped, and so are comments from bots, integrations and guests unless you turn them on.
+
+## Limitations
+
+- **Replies arrive on a polling delay**, about 20 seconds.
+- **It only works while your laptop is awake and the session is open.** Nothing runs in the cloud. After reopening a session, run `/linear-multiplayer:resume`.
+- **Local sessions only.** Cloud sessions are not supported.
+- **Linear commenters can converse, not act.** Edits, pushes and permission prompts wait for you at the keyboard.
+- **Everything mirrored is visible to the whole Linear workspace**, including whatever you type in a prompt. Pause before pasting anything sensitive.
+- **Only prompts and final replies are mirrored.** Tool calls, diffs, intermediate messages and sub-agent output are not.
+- Prompts you did not type (scheduled prompts, sub-agent reports, messages from other sessions, and the inbound Linear comments themselves) are not mirrored. Claude Code does not document a way to tell these apart, so the plugin recognises them by their wrapper text and by the session transcript; treat that as best effort.
+- One Linear workspace per machine at a time.
+
+## Settings
+
+Defaults can be overridden in `config.json` in the plugin's data directory (`~/.claude/plugins/data/linear-multiplayer-djcrossman/`):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `clientId` | the public "Claude Multiplayer" OAuth application | Use your own Linear OAuth application. |
+| `callbackPort` | `47812` | Must match a redirect URI registered on the OAuth application. |
+| `pollIntervalSeconds` | `20` | How often the thread is checked for replies. |
+| `includeBotsAndGuests` | `false` | Also hand Claude comments from bots, integrations and guests. |
+| `maxMirroredCharacters` | `10000` | Longer prompts and replies are cut. |
+
+## Development
+
+```bash
+node --test
+```
+
+```bash
+claude plugin validate .
+```
+
+The tests run against a local fake of Linear and a throwaway keychain item; they never contact Linear.

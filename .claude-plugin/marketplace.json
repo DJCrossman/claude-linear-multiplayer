@@ -1,0 +1,15 @@
+{
+  "name": "djcrossman",
+  "description": "Community plugin that links a Claude Code session to a Linear issue's comment thread.",
+  "owner": {
+    "name": "David Crossman",
+    "url": "https://github.com/DJCrossman"
+  },
+  "plugins": [
+    {
+      "name": "linear-multiplayer",
+      "source": "./",
+      "description": "Link a local Claude Code session to a Linear issue's comment thread, in both directions."
+    }
+  ]
+}

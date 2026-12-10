@@ -1,0 +1,14 @@
+[
+  {
+    "name": "linear-thread-replies",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/watch-thread.mjs\" --data-dir \"${CLAUDE_PLUGIN_DATA}\"",
+    "description": "New replies in the linked Linear comment thread",
+    "when": "on-skill-invoke:connect"
+  },
+  {
+    "name": "linear-thread-replies-after-resume",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/watch-thread.mjs\" --data-dir \"${CLAUDE_PLUGIN_DATA}\"",
+    "description": "New replies in the linked Linear comment thread",
+    "when": "on-skill-invoke:resume"
+  }
+]

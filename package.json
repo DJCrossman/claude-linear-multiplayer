@@ -1,0 +1,13 @@
+{
+  "name": "claude-linear-multiplayer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Claude Code plugin that links a session to a Linear issue's comment thread.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
