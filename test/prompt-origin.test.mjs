@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { INBOUND_MARKER } from "../lib/config.mjs";
-import { isDeveloperTypedPrompt } from "../lib/prompt-origin.mjs";
+import { isDeveloperTypedPrompt, isDeveloperTypedText } from "../lib/prompt-origin.mjs";
 
 describe("isDeveloperTypedPrompt", () => {
   let dir;
@@ -109,6 +109,19 @@ describe("isDeveloperTypedPrompt", () => {
       assert.equal(await isDeveloperTypedPrompt({ hookInput: { prompt } }), true);
     });
   }
+});
+
+describe("isDeveloperTypedText", () => {
+  test("accepts multi-line text the developer typed", () => {
+    assert.equal(isDeveloperTypedText({ text: "Rename the Export button\nand keep its tooltip" }), true);
+  });
+
+  test("rejects this plugin's own commands, inbound comments and harness envelopes", () => {
+    assert.equal(isDeveloperTypedText({ text: "/linear-multiplayer:connect ENG-123 history" }), false);
+    assert.equal(isDeveloperTypedText({ text: `${INBOUND_MARKER} Alex: can you check the build?` }), false);
+    assert.equal(isDeveloperTypedText({ text: "<command-name>/model</command-name>" }), false);
+    assert.equal(isDeveloperTypedText({ text: "[SYSTEM NOTIFICATION] scheduled prompt" }), false);
+  });
 });
 
 /** Builds hook input whose transcript already holds the prompt's `user` row, after an unrelated assistant row. */

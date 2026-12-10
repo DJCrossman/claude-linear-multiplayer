@@ -5,6 +5,7 @@ import { loadConfig } from "../lib/config.mjs";
 import { getAccessToken, SignInRequiredError, signIn } from "../lib/linear-auth.mjs";
 import { createComment, findIssueByIdentifier, loadViewer } from "../lib/linear-client.mjs";
 import { findLinkBySessionId, recordPostedComment, saveLink } from "../lib/session-link.mjs";
+import { findTranscriptBySessionId, loadMirrorableHistory } from "../lib/session-transcript.mjs";
 import { isWatcherPollingThread } from "../lib/watcher-check.mjs";
 
 try {
@@ -14,6 +15,8 @@ try {
       session: { type: "string" },
       issue: { type: "string" },
       title: { type: "string" },
+      history: { type: "boolean" },
+      transcript: { type: "string" },
     },
   });
   const dataDir = values["data-dir"] ?? process.env.CLAUDE_PLUGIN_DATA;
@@ -35,14 +38,19 @@ try {
     sessionId,
     identifier: values.issue.toUpperCase(),
     sessionTitle: values.title.trim(),
+    includeHistory: values.history ?? false,
+    transcriptPath: values.transcript ?? null,
   });
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
 }
 
-/** Links this session to a Linear issue by opening a thread on it, then reports whether a watcher is polling that thread. */
-async function connectSession({ dataDir, sessionId, identifier, sessionTitle }) {
+/**
+ * Links this session to a Linear issue by opening a thread on it, optionally posts the session's earlier history there,
+ * then reports whether a watcher is polling that thread.
+ */
+async function connectSession({ dataDir, sessionId, identifier, sessionTitle, includeHistory, transcriptPath }) {
   const config = await loadConfig({ dataDir });
   const waitSeconds = config.watcherWaitSeconds ?? 8;
 
@@ -85,6 +93,14 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle }) 
     );
   }
 
+  let history = null;
+  if (includeHistory) {
+    const foundTranscriptPath = transcriptPath ?? (await findTranscriptBySessionId({ sessionId }));
+    if (foundTranscriptPath) {
+      history = await loadMirrorableHistory({ transcriptPath: foundTranscriptPath });
+    }
+  }
+
   const gitBranch = await findGitBranch({ cwd: process.cwd() });
   const rootComment = await createComment({
     config,
@@ -116,6 +132,17 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle }) 
   await recordPostedComment({ dataDir, sessionId, commentId: rootComment.id });
 
   console.log(`Connected to ${issue.identifier} "${issue.title}" in workspace ${viewer.workspaceName} as ${viewer.name}.`);
+  if (includeHistory) {
+    await postEarlierHistory({
+      config,
+      accessToken,
+      dataDir,
+      sessionId,
+      issueId: issue.id,
+      rootCommentId: rootComment.id,
+      history,
+    });
+  }
   console.log(`thread: ${rootComment.url}`);
   console.log(
     `watcher: ${(await isWatcherPollingThread({ dataDir, sessionId, waitSeconds })) ? "attached" : "not attached"}`,
@@ -130,4 +157,69 @@ async function findGitBranch({ cwd }) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Posts the session's earlier typed prompts and final replies into its thread one at a time, oldest first and dated when
+ * they were written, and prints one line saying how many were added; a failed post stops the backfill but not the connect.
+ */
+async function postEarlierHistory({ config, accessToken, dataDir, sessionId, issueId, rootCommentId, history }) {
+  if (history === null) {
+    console.log("history: nothing earlier to add; no transcript was found for this session");
+    return;
+  }
+  if (history.length === 0) {
+    console.log("history: nothing earlier to add");
+    return;
+  }
+  const kept = history.slice(-config.maxBackfilledComments);
+  const leftOutCount = history.length - kept.length;
+  const replies = kept.map((entry) => {
+    const label = entry.author === "claude" ? "**Claude:**\n\n" : "";
+    return {
+      writtenAt: Date.parse(entry.writtenAt),
+      body:
+        entry.text.length > config.maxMirroredCharacters
+          ? `${label}${entry.text.slice(0, config.maxMirroredCharacters)}\n\n_(Truncated: ${entry.text.length - config.maxMirroredCharacters} more characters were not mirrored.)_`
+          : `${label}${entry.text}`,
+    };
+  });
+  if (leftOutCount > 0) {
+    replies.unshift({
+      writtenAt: replies[0].writtenAt - 1,
+      body: `_(${leftOutCount} earlier prompts and replies from this session were left out.)_`,
+    });
+  }
+
+  let addedCount = 0;
+  for (const reply of replies) {
+    const commentId = randomUUID();
+    try {
+      await recordPostedComment({ dataDir, sessionId, commentId });
+      await createComment({
+        config,
+        accessToken,
+        comment: {
+          id: commentId,
+          issueId,
+          parentId: rootCommentId,
+          body: reply.body,
+          ...(reply.writtenAt < Date.now() ? { createdAt: new Date(reply.writtenAt).toISOString() } : {}),
+        },
+      });
+    } catch (error) {
+      let reason = error.message.split("\n")[0].slice(0, 200);
+      if (error.cause?.code) {
+        reason += ` (${error.cause.code})`;
+      }
+      console.log(`history: added ${addedCount} of ${replies.length} earlier comments, then stopped: ${reason}`);
+      return;
+    }
+    addedCount += 1;
+  }
+  if (leftOutCount > 0) {
+    console.log(`history: added ${kept.length} earlier comments, leaving out ${leftOutCount} older`);
+    return;
+  }
+  console.log(`history: added ${addedCount} earlier comment${addedCount === 1 ? "" : "s"}`);
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm, watch, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, watch, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,21 @@ const CONNECT_SCRIPT = fileURLToPath(new URL("../scripts/connect.mjs", import.me
 const ISSUES = [
   { id: "issue-uuid-1", identifier: "ENG-1", title: "Fix the login page", url: "https://linear.test/acme/issue/ENG-1" },
   { id: "issue-uuid-2", identifier: "ENG-2", title: "Speed up the export", url: "https://linear.test/acme/issue/ENG-2" },
+];
+
+const CONVERSATION = [
+  {
+    author: "developer",
+    text: "<system-reminder>\nToday is Monday.\n</system-reminder>\nThe Login page loops back to /login\nafter SSO. Can you find out why?",
+    writtenAt: "2025-11-03T14:05:00.000Z",
+  },
+  {
+    author: "claude",
+    text: "The callback drops the `returnTo` cookie before the redirect reads it, so it falls back.",
+    writtenAt: "2025-11-03T14:09:30.000Z",
+  },
+  { author: "developer", text: "Good catch, please keep the cookie until the redirect.", writtenAt: "2025-11-03T14:11:00.000Z" },
+  { author: "developer", text: "/linear-multiplayer:connect ENG-1 history", writtenAt: "2025-11-03T14:20:00.000Z" },
 ];
 
 describe("connect", { skip: process.platform !== "darwin" && "the keychain store is macOS only" }, () => {
@@ -190,26 +205,194 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.equal(fake.requestsNamed("CreateComment").length, 1);
     assert.equal((await findLinkBySessionId({ dataDir, sessionId: "session-1" })).issue.identifier, "ENG-1");
   });
+
+  test("posts nothing beyond the root comment without --history, even when the session has a transcript", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs });
+    const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
+    await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
+
+    const result = await runConnect({ dataDir, sessionId: "session-1", issue: "ENG-1", cwd: plainDir, claudeConfigDir });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(fake.requestsNamed("CreateComment").length, 1);
+    assert.doesNotMatch(result.stdout, /history:/);
+  });
+
+  test("with --history posts the earlier prompts and final replies oldest first, dated when they were written", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs, maxMirroredCharacters: 70 });
+    const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
+    await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
+
+    const result = await runConnect({
+      dataDir,
+      sessionId: "session-1",
+      issue: "ENG-1",
+      cwd: plainDir,
+      extraArgs: ["--history"],
+      claudeConfigDir,
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    const [root, ...backfilled] = fake.requestsNamed("CreateComment").map((request) => request.variables.input);
+    assert.equal("parentId" in root, false);
+    assert.equal("createdAt" in root, false);
+    assert.deepEqual(
+      backfilled.map(({ issueId, parentId, body, createdAt }) => ({ issueId, parentId, body, createdAt })),
+      [
+        {
+          issueId: "issue-uuid-1",
+          parentId: root.id,
+          body: "The Login page loops back to /login\nafter SSO. Can you find out why?",
+          createdAt: "2025-11-03T14:05:00.000Z",
+        },
+        {
+          issueId: "issue-uuid-1",
+          parentId: root.id,
+          body: "**Claude:**\n\nThe callback drops the `returnTo` cookie before the redirect reads it,\n\n_(Truncated: 18 more characters were not mirrored.)_",
+          createdAt: "2025-11-03T14:09:30.000Z",
+        },
+        {
+          issueId: "issue-uuid-1",
+          parentId: root.id,
+          body: "Good catch, please keep the cookie until the redirect.",
+          createdAt: "2025-11-03T14:11:00.000Z",
+        },
+      ],
+    );
+    const posted = await loadPostedCommentIds({ dataDir, sessionId: "session-1" });
+    assert.ok(backfilled.every(({ id }) => posted.has(id)));
+    const lines = result.stdout.trim().split("\n");
+    assert.equal(lines.at(-3), "history: added 3 earlier comments");
+    assert.match(lines.at(-2), /^thread: /);
+    assert.equal(lines.at(-1), "watcher: not attached");
+  });
+
+  test("with --history keeps only the most recent comments after a note saying how many were left out", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs, maxBackfilledComments: 2 });
+    const transcriptPath = join(await createClaudeConfigDir({ tempDirs }), "earlier.jsonl");
+    await writeFile(
+      transcriptPath,
+      CONVERSATION.map(({ author, text, writtenAt }) => JSON.stringify(buildTranscriptRow({ author, text, writtenAt }))).join("\n"),
+    );
+
+    const result = await runConnect({
+      dataDir,
+      sessionId: "session-1",
+      issue: "ENG-1",
+      cwd: plainDir,
+      extraArgs: ["--history", "--transcript", transcriptPath],
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    const [root, ...backfilled] = fake.requestsNamed("CreateComment").map((request) => request.variables.input);
+    assert.deepEqual(
+      backfilled.map(({ parentId, createdAt }) => ({ parentId, createdAt })),
+      [
+        { parentId: root.id, createdAt: "2025-11-03T14:09:29.999Z" },
+        { parentId: root.id, createdAt: "2025-11-03T14:09:30.000Z" },
+        { parentId: root.id, createdAt: "2025-11-03T14:11:00.000Z" },
+      ],
+    );
+    assert.match(backfilled[0].body, /\b1 earlier\b/);
+    assert.match(backfilled[2].body, /^Good catch/);
+    assert.match(result.stdout, /^history: added 2 earlier comments, leaving out 1 older$/m);
+  });
+
+  test("with --history stops at a failed post, stays connected and still reports the watcher last", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs });
+    const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
+    await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
+    fake.failCreateCommentFrom = 3;
+
+    const result = await runConnect({
+      dataDir,
+      sessionId: "session-1",
+      issue: "ENG-1",
+      cwd: plainDir,
+      extraArgs: ["--history"],
+      claudeConfigDir,
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(fake.requestsNamed("CreateComment").length, 3);
+    assert.equal((await findLinkBySessionId({ dataDir, sessionId: "session-1" })).status, "connected");
+    const lines = result.stdout.trim().split("\n");
+    assert.match(lines.at(-3), /^history: added 1 of 3 earlier comments, then stopped: .*Rate limit exceeded/);
+    assert.match(lines.at(-2), /^thread: /);
+    assert.equal(lines.at(-1), "watcher: not attached");
+  });
+
+  test("does not post the history twice when the session connects to the same issue again", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs });
+    const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
+    await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
+    await runConnect({ dataDir, sessionId: "session-1", issue: "ENG-1", cwd: plainDir, extraArgs: ["--history"], claudeConfigDir });
+
+    const result = await runConnect({
+      dataDir,
+      sessionId: "session-1",
+      issue: "ENG-1",
+      cwd: plainDir,
+      extraArgs: ["--history"],
+      claudeConfigDir,
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(fake.requestsNamed("CreateComment").length, 4);
+    assert.match(result.stdout, /Already connected to ENG-1/);
+    assert.doesNotMatch(result.stdout, /history:/);
+  });
+
+  test("with --history connects and says so when no transcript is found for the session", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs });
+    const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
+    await writeTranscript({ claudeConfigDir, sessionId: "another-session", messages: CONVERSATION });
+
+    const result = await runConnect({
+      dataDir,
+      sessionId: "session-1",
+      issue: "ENG-1",
+      cwd: plainDir,
+      extraArgs: ["--history"],
+      claudeConfigDir,
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(fake.requestsNamed("CreateComment").length, 1);
+    assert.match(result.stdout, /^history: nothing earlier to add; no transcript was found for this session$/m);
+    assert.equal(result.stdout.trim().split("\n").at(-1), "watcher: not attached");
+  });
 });
 
 /** Creates a plugin data directory whose config points at the fake Linear and the throwaway keychain service. */
-async function createDataDir({ fake, keychainService, tempDirs, watcherWaitSeconds = 0.3 }) {
+async function createDataDir({ fake, keychainService, tempDirs, watcherWaitSeconds = 0.3, ...settings }) {
   const dataDir = await mkdtemp(join(tmpdir(), "multiplayer-connect-data-"));
   tempDirs.push(dataDir);
   await writeFile(
     join(dataDir, "config.json"),
-    JSON.stringify({ apiUrl: `${fake.url}/graphql`, keychainService, watcherWaitSeconds }),
+    JSON.stringify({ apiUrl: `${fake.url}/graphql`, keychainService, watcherWaitSeconds, ...settings }),
   );
   return dataDir;
 }
 
-/** Runs the connect script as the skill would and resolves with its exit code and output. */
-async function runConnect({ dataDir, sessionId, issue, cwd }) {
+/** Runs the connect script as the skill would and resolves with its exit code and output; `claudeConfigDir` stands in for `~/.claude`. */
+async function runConnect({ dataDir, sessionId, issue, cwd, extraArgs = [], claudeConfigDir }) {
   const { CLAUDE_PLUGIN_DATA, CLAUDE_CODE_SESSION_ID, ...env } = process.env;
   const child = spawn(
     process.execPath,
-    [CONNECT_SCRIPT, "--data-dir", dataDir, "--session", sessionId, "--issue", issue, "--title", "Fixing the login redirect"],
-    { cwd, env, stdio: ["ignore", "pipe", "pipe"] },
+    [
+      CONNECT_SCRIPT,
+      "--data-dir",
+      dataDir,
+      "--session",
+      sessionId,
+      "--issue",
+      issue,
+      "--title",
+      "Fixing the login redirect",
+      ...extraArgs,
+    ],
+    { cwd, env: { ...env, ...(claudeConfigDir ? { CLAUDE_CONFIG_DIR: claudeConfigDir } : {}) }, stdio: ["ignore", "pipe", "pipe"] },
   );
   let stdout = "";
   let stderr = "";
@@ -252,6 +435,10 @@ async function startFakeLinear({ accessToken }) {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { issues: { nodes: ISSUES.filter((issue) => issue.identifier === identifier) } } }));
       return;
     }
+    if (name === "CreateComment" && fake.failCreateCommentFrom !== null && fake.requestsNamed("CreateComment").length >= fake.failCreateCommentFrom) {
+      response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ errors: [{ message: "Rate limit exceeded" }] }));
+      return;
+    }
     if (name === "CreateComment") {
       const issue = ISSUES.find(({ id }) => id === variables.input.issueId);
       response.writeHead(200, { "content-type": "application/json" }).end(
@@ -277,9 +464,11 @@ async function startFakeLinear({ accessToken }) {
   const fake = {
     url: `http://127.0.0.1:${server.address().port}`,
     requests: [],
+    failCreateCommentFrom: null,
     requestsNamed: (name) => fake.requests.filter((request) => request.name === name),
     reset() {
       fake.requests = [];
+      fake.failCreateCommentFrom = null;
     },
     async close() {
       server.closeAllConnections();
@@ -288,4 +477,39 @@ async function startFakeLinear({ accessToken }) {
     },
   };
   return fake;
+}
+
+/** Creates an empty stand-in for the Claude Code config directory (`~/.claude`). */
+async function createClaudeConfigDir({ tempDirs }) {
+  const claudeConfigDir = await mkdtemp(join(tmpdir(), "multiplayer-connect-claude-"));
+  tempDirs.push(claudeConfigDir);
+  return claudeConfigDir;
+}
+
+/** Writes a session transcript where Claude Code keeps it, one row per message, with a tool call before each reply. */
+async function writeTranscript({ claudeConfigDir, sessionId, messages }) {
+  await mkdir(join(claudeConfigDir, "projects", "-Users-dana-code-web"), { recursive: true });
+  await writeFile(
+    join(claudeConfigDir, "projects", "-Users-dana-code-web", `${sessionId}.jsonl`),
+    messages.map((message) => JSON.stringify(buildTranscriptRow(message))).join("\n"),
+  );
+}
+
+/** Builds the transcript row Claude Code writes for a typed prompt or for the text of a final reply. */
+function buildTranscriptRow({ author, text, writtenAt }) {
+  if (author === "claude") {
+    return {
+      type: "assistant",
+      timestamp: writtenAt,
+      isSidechain: false,
+      message: { id: `msg_${writtenAt}`, role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text }] },
+    };
+  }
+  return {
+    type: "user",
+    timestamp: writtenAt,
+    isSidechain: false,
+    origin: { kind: "human" },
+    message: { role: "user", content: text },
+  };
 }
