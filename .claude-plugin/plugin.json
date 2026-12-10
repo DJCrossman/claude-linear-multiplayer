@@ -9,6 +9,7 @@
   },
   "homepage": "https://github.com/DJCrossman/claude-linear-multiplayer",
   "repository": "https://github.com/DJCrossman/claude-linear-multiplayer",
+  "license": "MIT",
   "keywords": [
     "linear",
     "collaboration",

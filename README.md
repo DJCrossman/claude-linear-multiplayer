@@ -1,3 +1,5 @@
+<img src="assets/icon.png" alt="" width="96">
+
 # Linear Multiplayer
 
 A community plugin for Claude Code. It is not made by, or affiliated with, Anthropic or Linear.
@@ -17,14 +19,48 @@ There is no hosted service. Everything runs on your machine, inside your session
 
 ## Install
 
+There are two parts. The plugin goes into Claude Code, and the first connect authorizes the **Claude Multiplayer** application in your Linear workspace. There is no API key to paste and nothing to set up in Linear beforehand.
+
+### Claude Code in a terminal
+
+```bash
+claude plugin marketplace add DJCrossman/claude-linear-multiplayer
+```
+
+```bash
+claude plugin install linear-multiplayer@djcrossman
+```
+
+This installs the plugin for your user, so it applies in every project. Start a new session afterwards, or run `/reload-plugins` in one that is already open.
+
+The same two steps work from inside a session:
+
 ```
 /plugin marketplace add DJCrossman/claude-linear-multiplayer
 /plugin install linear-multiplayer@djcrossman
 ```
 
+### Claude Code in the desktop app
+
+Local sessions in the desktop app read the same settings as the terminal. Run the two `claude plugin` commands above in a terminal, then start a new session in the Code tab.
+
+### Linear
+
+Nothing is installed in Linear ahead of time. The first `/linear-multiplayer:connect` opens Linear's consent screen in your browser:
+
+1. Check the workspace named at the top left of the page, and switch it there if you are signed in to more than one.
+2. Review the two permissions, "Read access to your workspace" and "Create issue comments for your workspace", and click **Authorize**.
+3. The browser shows "Signed in. You can close this tab."
+
+Each person signs in for themselves. One person's sign-in does not cover their teammates.
+
+If your workspace requires approval for third-party applications, Linear shows a request-approval screen instead of **Authorize**. A workspace admin approves **Claude Multiplayer** on the workspace's Applications page, and then you run the connect again.
+
+To check the connection, open **Settings → Security & access → Authorized applications** in Linear. Claude Multiplayer is listed there with "Create issue comments, Read", and you can revoke it from that list. Workspace owners and admins can also revoke it in the workspace settings.
+
 ## Sign in
 
-There is no API key to paste. The first `/linear-multiplayer:connect` opens Linear in your browser; pick the workspace and click **Authorize**. In Linear the application is called **Claude Multiplayer**; in Claude Code the plugin is called Linear Multiplayer. The plugin asks for two scopes, `read` and `comments:create`.
+In Linear the application is called **Claude Multiplayer**; in Claude Code the plugin is called Linear Multiplayer. The plugin asks for two scopes, `read` and `comments:create`.
 
 The sign-in uses OAuth with PKCE and no client secret. It listens once on `http://localhost:47812/callback`, and stores the access and refresh tokens in your keychain (service `claude-linear-multiplayer`), nowhere else. Tokens are refreshed automatically.
 
