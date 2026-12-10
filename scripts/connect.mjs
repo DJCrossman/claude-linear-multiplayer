@@ -4,7 +4,7 @@ import { parseArgs, promisify } from "node:util";
 import { loadConfig } from "../lib/config.mjs";
 import { getAccessToken, SignInRequiredError, signIn } from "../lib/linear-auth.mjs";
 import { createComment, findIssueByIdentifier, loadViewer } from "../lib/linear-client.mjs";
-import { findLinkBySessionId, recordPostedComment, saveLink } from "../lib/session-link.mjs";
+import { findLinkBySessionId, isValidSessionId, recordPostedComment, saveLink } from "../lib/session-link.mjs";
 import { findTranscriptBySessionId, loadMirrorableHistory } from "../lib/session-transcript.mjs";
 import { isWatcherPollingThread } from "../lib/watcher-check.mjs";
 
@@ -16,7 +16,6 @@ try {
       issue: { type: "string" },
       title: { type: "string" },
       history: { type: "boolean" },
-      transcript: { type: "string" },
     },
   });
   const dataDir = values["data-dir"] ?? process.env.CLAUDE_PLUGIN_DATA;
@@ -26,6 +25,9 @@ try {
   }
   if (!sessionId) {
     throw new Error("Pass --session <session id> or set CLAUDE_CODE_SESSION_ID.");
+  }
+  if (!isValidSessionId(sessionId)) {
+    throw new Error('The session id is not a Claude Code session id: it may hold only letters, digits, "-" and "_".');
   }
   if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(values.issue ?? "")) {
     throw new Error(`"${values.issue ?? ""}" is not a Linear issue id such as ENG-123.`);
@@ -39,7 +41,6 @@ try {
     identifier: values.issue.toUpperCase(),
     sessionTitle: values.title.trim(),
     includeHistory: values.history ?? false,
-    transcriptPath: values.transcript ?? null,
   });
 } catch (error) {
   console.error(error.message);
@@ -50,7 +51,7 @@ try {
  * Links this session to a Linear issue by opening a thread on it, optionally posts the session's earlier history there,
  * then reports whether a watcher is polling that thread.
  */
-async function connectSession({ dataDir, sessionId, identifier, sessionTitle, includeHistory, transcriptPath }) {
+async function connectSession({ dataDir, sessionId, identifier, sessionTitle, includeHistory }) {
   const config = await loadConfig({ dataDir });
   const waitSeconds = config.watcherWaitSeconds ?? 8;
 
@@ -77,7 +78,7 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
     if (existing.status !== "connected") {
       await saveLink({ dataDir, link: { ...existing, status: "connected" } });
     }
-    console.log(`Already connected to ${existing.issue.identifier} "${existing.issue.title}".`);
+    console.log(`Already connected to ${existing.issue.identifier} ${JSON.stringify(existing.issue.title.slice(0, 120))}.`);
     console.log(`issue: ${existing.issue.url}`);
     console.log(
       `watcher: ${(await isWatcherPollingThread({ dataDir, sessionId, waitSeconds })) ? "attached" : "not attached"}`,
@@ -89,15 +90,15 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
   const issue = await findIssueByIdentifier({ config, accessToken, identifier });
   if (!issue) {
     throw new Error(
-      `Issue ${identifier} was not found in workspace ${viewer.workspaceName} (signed in as ${viewer.name}). If it belongs to another Linear workspace, run /linear-multiplayer:sign-in and pick that workspace.`,
+      `Issue ${identifier} was not found in workspace ${JSON.stringify(viewer.workspaceName.slice(0, 120))} (signed in as ${JSON.stringify(viewer.name.slice(0, 120))}). If it belongs to another Linear workspace, run /linear-multiplayer:sign-in and pick that workspace.`,
     );
   }
 
   let history = null;
   if (includeHistory) {
-    const foundTranscriptPath = transcriptPath ?? (await findTranscriptBySessionId({ sessionId }));
-    if (foundTranscriptPath) {
-      history = await loadMirrorableHistory({ transcriptPath: foundTranscriptPath });
+    const transcriptPath = await findTranscriptBySessionId({ sessionId });
+    if (transcriptPath) {
+      history = await loadMirrorableHistory({ transcriptPath });
     }
   }
 
@@ -131,7 +132,9 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
   });
   await recordPostedComment({ dataDir, sessionId, commentId: rootComment.id });
 
-  console.log(`Connected to ${issue.identifier} "${issue.title}" in workspace ${viewer.workspaceName} as ${viewer.name}.`);
+  console.log(
+    `Connected to ${issue.identifier} ${JSON.stringify(issue.title.slice(0, 120))} in workspace ${JSON.stringify(viewer.workspaceName.slice(0, 120))} as ${JSON.stringify(viewer.name.slice(0, 120))}.`,
+  );
   if (includeHistory) {
     await postEarlierHistory({
       config,

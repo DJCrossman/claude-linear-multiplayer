@@ -109,7 +109,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.ok((await loadPostedCommentIds({ dataDir, sessionId: "session-1" })).has(input.id));
 
     const lines = result.stdout.trim().split("\n");
-    assert.equal(lines[0], 'Connected to ENG-1 "Fix the login page" in workspace Acme as Dana Smith.');
+    assert.equal(lines[0], 'Connected to ENG-1 "Fix the login page" in workspace "Acme" as "Dana Smith".');
     assert.equal(lines[1], `thread: https://linear.test/acme/issue/ENG-1#comment-${input.id}`);
     assert.equal(lines.at(-1), "watcher: not attached");
     assertNoToken({ result, accessToken });
@@ -160,7 +160,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
 
     assert.equal(result.code, 1);
     assert.match(result.stderr, /ENG-999/);
-    assert.match(result.stderr, /workspace Acme/);
+    assert.match(result.stderr, /workspace "Acme"/);
     assert.match(result.stderr, /Dana Smith/);
     assert.equal(await findLinkBySessionId({ dataDir, sessionId: "session-1" }), null);
     assert.equal(fake.requestsNamed("CreateComment").length, 0);
@@ -175,6 +175,16 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.equal(result.code, 1);
     assert.match(result.stderr, /not a Linear issue id/);
     assert.equal(result.stderr.trim().split("\n").length, 1);
+    assert.equal(fake.requests.length, 0);
+  });
+
+  test("rejects a session id that is not a plain id before sending any request", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs });
+
+    const result = await runConnect({ dataDir, sessionId: "../../etc", issue: "ENG-1", cwd: plainDir, extraArgs: ["--history"] });
+
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /not a Claude Code session id/);
     assert.equal(fake.requests.length, 0);
   });
 
@@ -269,18 +279,16 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
 
   test("with --history keeps only the most recent comments after a note saying how many were left out", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs, maxBackfilledComments: 2 });
-    const transcriptPath = join(await createClaudeConfigDir({ tempDirs }), "earlier.jsonl");
-    await writeFile(
-      transcriptPath,
-      CONVERSATION.map(({ author, text, writtenAt }) => JSON.stringify(buildTranscriptRow({ author, text, writtenAt }))).join("\n"),
-    );
+    const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
+    await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
 
     const result = await runConnect({
       dataDir,
       sessionId: "session-1",
       issue: "ENG-1",
       cwd: plainDir,
-      extraArgs: ["--history", "--transcript", transcriptPath],
+      extraArgs: ["--history"],
+      claudeConfigDir,
     });
 
     assert.equal(result.code, 0, result.stderr);

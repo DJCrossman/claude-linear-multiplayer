@@ -114,6 +114,18 @@ Defaults can be overridden in `config.json` in the plugin's data directory (`~/.
 | `maxMirroredCharacters` | `10000` | Longer prompts and replies are cut. |
 | `maxBackfilledComments` | `200` | With `history`, only the most recent ones are posted, after a note saying how many were left out. |
 
+## Security
+
+Anyone in the Linear workspace who can see the issue can talk to a connected session by replying in its thread. Guests, bots and integrations can too, but only when `includeBotsAndGuests` is on.
+
+Their comments reach Claude marked as outside input, and Claude is told not to act on them and not to reveal secrets. That lowers the risk of a comment steering the model, but it does not remove it. Pause or disconnect in sessions that hold sensitive material.
+
+The sign-in is kept in your login keychain. Like any item added with the `security` tool, other programs running as you can read it without a prompt.
+
+The three Linear addresses in settings (`authorizeUrl`, `tokenUrl` and `apiUrl`) only accept linear.app over HTTPS, or a loopback address on your own machine (the tests use one), so a changed `config.json` cannot send your token to another host.
+
+Please report security problems through the repository's GitHub security advisories (**Report a vulnerability** on the Security tab), not in a public issue.
+
 ## Development
 
 ```bash

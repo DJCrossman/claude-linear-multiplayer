@@ -67,27 +67,26 @@ describe("Linear sign-in", { skip: process.platform !== "darwin" && "the keychai
     assert.ok(Math.abs(stored.expiresAt - (Date.now() + 86_399_000)) < 60_000);
   });
 
-  test("rejects a callback whose state does not match, stores nothing and frees the port", async () => {
+  test("answers a callback with the wrong state with 400 and keeps waiting for the real redirect", async () => {
     const config = await buildConfig({ fake, usedConfigs });
-    fake.forgeState = true;
+    let forged;
+    let page;
 
-    await assert.rejects(
-      signIn({
-        config,
-        dataDir,
-        openUrl: async (url) => {
-          await (await fetch(url)).text();
-        },
-      }),
-      /state mismatch/,
-    );
+    await signIn({
+      config,
+      dataDir,
+      openUrl: async (url) => {
+        forged = await fetch(`http://localhost:${config.callbackPort}/callback?code=planted-code&state=forged`);
+        page = await (await fetch(url)).text();
+      },
+    });
 
-    assert.equal(fake.tokenRequests.length, 0);
-    assert.equal(await loadTokens({ config }), null);
-    const probe = createServer().listen(config.callbackPort, "127.0.0.1");
-    await once(probe, "listening");
-    probe.close();
-    await once(probe, "close");
+    assert.equal(forged.status, 400);
+    assert.match(await forged.text(), /Sign-in failed\. Return to the terminal for details\./);
+    assert.match(page, /Signed in\. You can close this tab\./);
+    assert.equal(fake.tokenRequests.length, 1);
+    assert.equal(fake.tokenRequests[0].form.get("code"), "auth-code");
+    assert.equal((await loadTokens({ config })).accessToken, "access-1");
   });
 
   test("returns the stored access token while it is fresh", async () => {
@@ -190,7 +189,7 @@ async function startFakeLinear() {
       fake.authorizeRequests.push(url.searchParams);
       const redirect = new URL(url.searchParams.get("redirect_uri"));
       redirect.searchParams.set("code", "auth-code");
-      redirect.searchParams.set("state", fake.forgeState ? "forged" : url.searchParams.get("state"));
+      redirect.searchParams.set("state", url.searchParams.get("state"));
       response.writeHead(302, { location: redirect.toString() }).end();
       return;
     }
@@ -220,7 +219,7 @@ async function startFakeLinear() {
   const fake = {
     url: `http://127.0.0.1:${server.address().port}`,
     reset() {
-      Object.assign(fake, { authorizeRequests: [], tokenRequests: [], issued: 0, forgeState: false, rejectRefresh: false });
+      Object.assign(fake, { authorizeRequests: [], tokenRequests: [], issued: 0, rejectRefresh: false });
     },
     async close() {
       server.closeAllConnections();
