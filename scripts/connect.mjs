@@ -15,7 +15,7 @@ try {
       session: { type: "string" },
       issue: { type: "string" },
       title: { type: "string" },
-      history: { type: "boolean" },
+      "no-history": { type: "boolean" },
     },
   });
   const dataDir = values["data-dir"] ?? process.env.CLAUDE_PLUGIN_DATA;
@@ -29,8 +29,9 @@ try {
   if (!isValidSessionId(sessionId)) {
     throw new Error('The session id is not a Claude Code session id: it may hold only letters, digits, "-" and "_".');
   }
-  if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(values.issue ?? "")) {
-    throw new Error(`"${values.issue ?? ""}" is not a Linear issue id such as ENG-123.`);
+  const issueMatch = /^(?:https:\/\/linear\.app\/[^/?#]+\/issue\/)?([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#].*)?$/.exec(values.issue ?? "");
+  if (!issueMatch) {
+    throw new Error(`"${values.issue ?? ""}" is not a Linear issue id such as ENG-123 or a link to one.`);
   }
   if (!values.title?.trim()) {
     throw new Error("Pass --title <what this session is working on>.");
@@ -38,9 +39,9 @@ try {
   await connectSession({
     dataDir,
     sessionId,
-    identifier: values.issue.toUpperCase(),
+    identifier: issueMatch[1].toUpperCase(),
     sessionTitle: values.title.trim(),
-    includeHistory: values.history ?? false,
+    includeHistory: !values["no-history"],
   });
 } catch (error) {
   console.error(error.message);

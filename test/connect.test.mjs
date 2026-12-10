@@ -37,7 +37,7 @@ const CONVERSATION = [
     writtenAt: "2025-11-03T14:09:30.000Z",
   },
   { author: "developer", text: "Good catch, please keep the cookie until the redirect.", writtenAt: "2025-11-03T14:11:00.000Z" },
-  { author: "developer", text: "/linear-multiplayer:connect ENG-1 history", writtenAt: "2025-11-03T14:20:00.000Z" },
+  { author: "developer", text: "/linear-multiplayer:connect ENG-1", writtenAt: "2025-11-03T14:20:00.000Z" },
 ];
 
 describe("connect", { skip: process.platform !== "darwin" && "the keychain store is macOS only" }, () => {
@@ -110,7 +110,8 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
 
     const lines = result.stdout.trim().split("\n");
     assert.equal(lines[0], 'Connected to ENG-1 "Fix the login page" in workspace "Acme" as "Dana Smith".');
-    assert.equal(lines[1], `thread: https://linear.test/acme/issue/ENG-1#comment-${input.id}`);
+    assert.equal(lines[1], "history: nothing earlier to add; no transcript was found for this session");
+    assert.equal(lines[2], `thread: https://linear.test/acme/issue/ENG-1#comment-${input.id}`);
     assert.equal(lines.at(-1), "watcher: not attached");
     assertNoToken({ result, accessToken });
   });
@@ -167,6 +168,31 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assertNoToken({ result, accessToken });
   });
 
+  test("connects to the issue a Linear link points at", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs });
+
+    const result = await runConnect({
+      dataDir,
+      sessionId: "session-1",
+      issue: "https://linear.app/acme/issue/eng-1/fix-the-login-page#comment-7f3a2c",
+      cwd: plainDir,
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal((await findLinkBySessionId({ dataDir, sessionId: "session-1" })).issue.identifier, "ENG-1");
+    assert.equal(fake.requestsNamed("CreateComment").length, 1);
+  });
+
+  test("rejects a link to an issue on another site before sending any request", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs });
+
+    const result = await runConnect({ dataDir, sessionId: "session-1", issue: "https://linear.example/acme/issue/ENG-1", cwd: plainDir });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /not a Linear issue id such as ENG-123 or a link to one/);
+    assert.equal(fake.requests.length, 0);
+  });
+
   test("rejects a malformed issue id before sending any request", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs });
 
@@ -181,7 +207,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
   test("rejects a session id that is not a plain id before sending any request", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs });
 
-    const result = await runConnect({ dataDir, sessionId: "../../etc", issue: "ENG-1", cwd: plainDir, extraArgs: ["--history"] });
+    const result = await runConnect({ dataDir, sessionId: "../../etc", issue: "ENG-1", cwd: plainDir });
 
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, /not a Claude Code session id/);
@@ -216,19 +242,26 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.equal((await findLinkBySessionId({ dataDir, sessionId: "session-1" })).issue.identifier, "ENG-1");
   });
 
-  test("posts nothing beyond the root comment without --history, even when the session has a transcript", async () => {
+  test("with --no-history posts nothing beyond the root comment, even when the session has a transcript", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs });
     const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
     await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
 
-    const result = await runConnect({ dataDir, sessionId: "session-1", issue: "ENG-1", cwd: plainDir, claudeConfigDir });
+    const result = await runConnect({
+      dataDir,
+      sessionId: "session-1",
+      issue: "ENG-1",
+      cwd: plainDir,
+      extraArgs: ["--no-history"],
+      claudeConfigDir,
+    });
 
     assert.equal(result.code, 0, result.stderr);
     assert.equal(fake.requestsNamed("CreateComment").length, 1);
     assert.doesNotMatch(result.stdout, /history:/);
   });
 
-  test("with --history posts the earlier prompts and final replies oldest first, dated when they were written", async () => {
+  test("posts the earlier prompts and final replies oldest first by default, dated when they were written", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs, maxMirroredCharacters: 70 });
     const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
     await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
@@ -238,7 +271,6 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
       sessionId: "session-1",
       issue: "ENG-1",
       cwd: plainDir,
-      extraArgs: ["--history"],
       claudeConfigDir,
     });
 
@@ -277,7 +309,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.equal(lines.at(-1), "watcher: not attached");
   });
 
-  test("with --history keeps only the most recent comments after a note saying how many were left out", async () => {
+  test("keeps only the most recent earlier comments after a note saying how many were left out", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs, maxBackfilledComments: 2 });
     const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
     await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
@@ -287,7 +319,6 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
       sessionId: "session-1",
       issue: "ENG-1",
       cwd: plainDir,
-      extraArgs: ["--history"],
       claudeConfigDir,
     });
 
@@ -306,7 +337,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.match(result.stdout, /^history: added 2 earlier comments, leaving out 1 older$/m);
   });
 
-  test("with --history stops at a failed post, stays connected and still reports the watcher last", async () => {
+  test("stops posting the history at a failed post, stays connected and still reports the watcher last", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs });
     const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
     await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
@@ -317,7 +348,6 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
       sessionId: "session-1",
       issue: "ENG-1",
       cwd: plainDir,
-      extraArgs: ["--history"],
       claudeConfigDir,
     });
 
@@ -334,14 +364,13 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     const dataDir = await createDataDir({ fake, keychainService, tempDirs });
     const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
     await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
-    await runConnect({ dataDir, sessionId: "session-1", issue: "ENG-1", cwd: plainDir, extraArgs: ["--history"], claudeConfigDir });
+    await runConnect({ dataDir, sessionId: "session-1", issue: "ENG-1", cwd: plainDir, claudeConfigDir });
 
     const result = await runConnect({
       dataDir,
       sessionId: "session-1",
       issue: "ENG-1",
       cwd: plainDir,
-      extraArgs: ["--history"],
       claudeConfigDir,
     });
 
@@ -351,7 +380,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.doesNotMatch(result.stdout, /history:/);
   });
 
-  test("with --history connects and says so when no transcript is found for the session", async () => {
+  test("connects and says so when no transcript is found for the session", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs });
     const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
     await writeTranscript({ claudeConfigDir, sessionId: "another-session", messages: CONVERSATION });
@@ -361,7 +390,6 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
       sessionId: "session-1",
       issue: "ENG-1",
       cwd: plainDir,
-      extraArgs: ["--history"],
       claudeConfigDir,
     });
 
@@ -383,7 +411,7 @@ async function createDataDir({ fake, keychainService, tempDirs, watcherWaitSecon
   return dataDir;
 }
 
-/** Runs the connect script as the skill would and resolves with its exit code and output; `claudeConfigDir` stands in for `~/.claude`. */
+/** Runs the connect script as the skill would and resolves with its exit code and output; `claudeConfigDir` stands in for `~/.claude`, which is otherwise an empty folder. */
 async function runConnect({ dataDir, sessionId, issue, cwd, extraArgs = [], claudeConfigDir }) {
   const { CLAUDE_PLUGIN_DATA, CLAUDE_CODE_SESSION_ID, ...env } = process.env;
   const child = spawn(
@@ -400,7 +428,7 @@ async function runConnect({ dataDir, sessionId, issue, cwd, extraArgs = [], clau
       "Fixing the login redirect",
       ...extraArgs,
     ],
-    { cwd, env: { ...env, ...(claudeConfigDir ? { CLAUDE_CONFIG_DIR: claudeConfigDir } : {}) }, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd, env: { ...env, CLAUDE_CONFIG_DIR: claudeConfigDir ?? join(dataDir, "no-claude-config") }, stdio: ["ignore", "pipe", "pipe"] },
   );
   let stdout = "";
   let stderr = "";

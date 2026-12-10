@@ -76,13 +76,13 @@ security delete-generic-password -s claude-linear-multiplayer
 
 | Command | What it does |
 | --- | --- |
-| `/linear-multiplayer:connect ENG-123 [history]` | Signs in if needed, posts a root comment on the issue (session title and git branch) and starts mirroring. Add `history` to post the session's earlier prompts and replies too. |
+| `/linear-multiplayer:connect ENG-123 [no-history]` | Signs in if needed, posts a root comment on the issue (session title and git branch), posts the session's earlier prompts and replies, and starts mirroring. Takes the issue ID or a link to the issue. Add `no-history` to leave the earlier conversation out. |
 | `/linear-multiplayer:pause` | Stops mirroring in both directions. Replies written meanwhile are delivered on resume. |
 | `/linear-multiplayer:resume` | Starts mirroring again. Also use it after reopening a connected session. |
 | `/linear-multiplayer:disconnect` | Posts a closing note and forgets the link. |
 | `/linear-multiplayer:sign-in` | Signs in to Linear again. |
 
-When a session connects partway through, the thread starts empty. `/linear-multiplayer:connect ENG-123 history` also posts the prompts you typed earlier in the session and Claude's final reply of each turn, oldest first, each dated at the time it was originally written. It is opt-in because everything posted is visible to the whole Linear workspace, and each earlier comment can notify the issue's subscribers. Connecting again to the same issue does not post the history a second time.
+When a session connects partway through, connect also posts the prompts you typed earlier in the session and Claude's final reply of each turn, oldest first, each dated at the time it was originally written, so the thread reads like the whole session. Everything posted is visible to the whole Linear workspace, and each earlier comment can notify the issue's subscribers, so use `/linear-multiplayer:connect ENG-123 no-history` when the earlier conversation should stay out of Linear. Connecting again to the same issue does not post the history a second time.
 
 A session is linked to one issue at a time. Each connection gets its own thread, so several sessions can be linked to the same issue.
 
@@ -112,7 +112,7 @@ Defaults can be overridden in `config.json` in the plugin's data directory (`~/.
 | `pollIntervalSeconds` | `20` | How often the thread is checked for replies. |
 | `includeBotsAndGuests` | `false` | Also hand Claude comments from bots, integrations and guests. |
 | `maxMirroredCharacters` | `10000` | Longer prompts and replies are cut. |
-| `maxBackfilledComments` | `200` | With `history`, only the most recent ones are posted, after a note saying how many were left out. |
+| `maxBackfilledComments` | `200` | Of the earlier conversation, only the most recent ones are posted, after a note saying how many were left out. |
 
 ## Security
 
