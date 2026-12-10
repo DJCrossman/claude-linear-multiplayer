@@ -6,7 +6,7 @@ A community plugin for Claude Code. It is not made by, or affiliated with, Anthr
 
 It links a running local Claude Code session to a comment thread on a Linear issue, in both directions:
 
-- **Out:** every prompt you type and every final reply from Claude is posted as a reply in that thread.
+- **Out:** every prompt you type and every final reply from Claude is posted as a reply in that thread, including the ones from before you connected.
 - **In:** replies that people write in the thread are handed to Claude about every 20 seconds, so anyone in the Linear workspace can follow the session and talk to it.
 
 There is no hosted service. Everything runs on your machine, inside your session.
