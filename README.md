@@ -64,13 +64,20 @@ In Linear the application is called **Claude Multiplayer**; in Claude Code the p
 
 The sign-in uses OAuth with PKCE and no client secret. It listens once on `http://localhost:47812/callback`, and stores the access and refresh tokens in your keychain (service `claude-linear-multiplayer`), nowhere else. Tokens are refreshed automatically.
 
-Comments are posted **as you**. Claude's replies start with a bold `Claude:` label so readers can tell them apart from your prompts.
+There are two sign-ins:
 
-To sign in again, for example to switch to another workspace, run `/linear-multiplayer:sign-in`. To sign out, delete the keychain item, then revoke the application in your Linear account settings:
+- **The plain sign-in, as you.** The first connect runs it. Your prompts are always posted with it.
+- **The app sign-in**, `/linear-multiplayer:sign-in app`. It makes Claude's comments (its replies, the thread's first comment and the pause, resume and disconnect notes) show as **Claude Multiplayer**, with the app's name and icon, the way the Slack integration does. Only a workspace admin can approve it, and it has to be in the same workspace as your plain sign-in, which comes first.
+
+Until the app sign-in is done, or if it lapses, everything is posted as you and Claude's replies start with a bold `Claude:` label so readers can tell them apart from your prompts.
+
+To sign in again, for example to switch to another workspace, run `/linear-multiplayer:sign-in`. To sign out, delete the keychain items, then revoke the application in your Linear account settings:
 
 ```bash
 security delete-generic-password -s claude-linear-multiplayer
 ```
+
+Each run deletes one item, so run it a second time if you did the app sign-in.
 
 ## Commands
 
@@ -80,7 +87,7 @@ security delete-generic-password -s claude-linear-multiplayer
 | `/linear-multiplayer:pause` | Stops mirroring in both directions. Replies written meanwhile are delivered on resume. |
 | `/linear-multiplayer:resume` | Starts mirroring again. Also use it after reopening a connected session. |
 | `/linear-multiplayer:disconnect` | Posts a closing note and forgets the link. |
-| `/linear-multiplayer:sign-in` | Signs in to Linear again. |
+| `/linear-multiplayer:sign-in [app]` | Signs in to Linear again, or with `app` signs the Claude Multiplayer app in so Claude's comments show as the app. |
 
 When a session connects partway through, connect also posts the prompts you typed earlier in the session and Claude's final reply of each turn, oldest first, each dated at the time it was originally written, so the thread reads like the whole session. Everything posted is visible to the whole Linear workspace, and each earlier comment can notify the issue's subscribers, so use `/linear-multiplayer:connect ENG-123 no-history` when the earlier conversation should stay out of Linear. Connecting again to the same issue does not post the history a second time.
 
@@ -98,7 +105,7 @@ A reply in the thread arrives as one line that names the commenter and says it i
 - **Linear commenters can converse, not act.** Edits, pushes and permission prompts wait for you at the keyboard.
 - **Everything mirrored is visible to the whole Linear workspace**, including whatever you type in a prompt. Pause before pasting anything sensitive.
 - **Only prompts and final replies are mirrored.** Tool calls, diffs, intermediate messages and sub-agent output are not.
-- Prompts you did not type (scheduled prompts, sub-agent reports, messages from other sessions, and the inbound Linear comments themselves) are not mirrored. Claude Code does not document a way to tell these apart, so the plugin recognises them by their wrapper text and by the session transcript; treat that as best effort.
+- Prompts you did not type (scheduled prompts, sub-agent reports, messages from other sessions, and the inbound Linear comments themselves) are not mirrored. Claude's reply is mirrored only when your prompt or a Linear reply started the turn, so turns that only restart the watcher or answer a sub-agent stay out of the thread, now and in the earlier conversation. Claude Code does not document a way to tell these apart, so the plugin recognises them by their wrapper text and by the session transcript; treat that as best effort.
 - One Linear workspace per machine at a time.
 
 ## Settings

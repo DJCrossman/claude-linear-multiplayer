@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { INBOUND_MARKER } from "../lib/config.mjs";
 import { loadMirrorableHistory } from "../lib/session-transcript.mjs";
 
 describe("loadMirrorableHistory", () => {
@@ -178,6 +179,52 @@ describe("loadMirrorableHistory", () => {
         },
         { author: "developer", text: "Yes please. Here is what QA saw on Safari.", writtenAt: "2026-12-09T09:02:00.000Z" },
         { author: "claude", text: "Fixed: the End date now marks the form valid.", writtenAt: "2026-12-09T09:05:00.000Z" },
+      ],
+    );
+  });
+
+  test("leaves out the turns a watcher notice or another session started, and keeps the ones an inbound Linear reply started", async () => {
+    const transcriptPath = join(dir, `${randomUUID()}.jsonl`);
+    const reminder = { role: "user", content: "<system-reminder>Today is Thursday.</system-reminder>" };
+    await writeFile(
+      transcriptPath,
+      [
+        { type: "user", promptId: "p1", timestamp: "2026-12-10T09:00:00.000Z", origin: { kind: "human" }, message: { role: "user", content: "Fix the flaky export test" } },
+        { type: "assistant", timestamp: "2026-12-10T09:01:00.000Z", message: { id: "msg_1", stop_reason: "end_turn", content: [{ type: "text", text: "Fixed: the test now waits for the download." }] } },
+        { type: "user", promptId: "p2", timestamp: "2026-12-10T09:30:00.000Z", isMeta: true, message: reminder },
+        {
+          type: "user",
+          promptId: "p2",
+          timestamp: "2026-12-10T09:30:00.000Z",
+          origin: { kind: "task-notification" },
+          message: { role: "user", content: '<task-notification>\n<summary>Monitor event: "Linear ENG-1 thread replies"</summary>\n<event>[Monitor expired after 30m with no events delivered.]</event>\n</task-notification>' },
+        },
+        { type: "assistant", timestamp: "2026-12-10T09:30:05.000Z", message: { id: "msg_2", stop_reason: "tool_use", content: [{ type: "tool_use", id: "tool_1", name: "Monitor", input: {} }] } },
+        { type: "user", promptId: "p2", timestamp: "2026-12-10T09:30:06.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tool_1", content: "started" }] } },
+        { type: "assistant", timestamp: "2026-12-10T09:30:07.000Z", message: { id: "msg_3", stop_reason: "end_turn", content: [{ type: "text", text: "The watcher ran out; restarted it." }] } },
+        { type: "user", promptId: "p3", timestamp: "2026-12-10T09:40:00.000Z", isMeta: true, origin: { kind: "peer" }, message: { role: "user", content: "Another Claude session sent a message: deployed." } },
+        { type: "assistant", timestamp: "2026-12-10T09:40:05.000Z", message: { id: "msg_4", stop_reason: "end_turn", content: [{ type: "text", text: "Noted, the API is deployed." }] } },
+        {
+          type: "user",
+          promptId: "p4",
+          timestamp: "2026-12-10T09:50:00.000Z",
+          origin: { kind: "task-notification" },
+          message: { role: "user", content: `<task-notification>\n<event>${INBOUND_MARKER} Linear reply on ENG-1 from "Alex". Comment: "Is it fixed?"</event>\n</task-notification>` },
+        },
+        { type: "assistant", timestamp: "2026-12-10T09:50:05.000Z", message: { id: "msg_5", stop_reason: "end_turn", content: [{ type: "text", text: "Yes, it passes on CI now." }] } },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n"),
+    );
+
+    const history = await loadMirrorableHistory({ transcriptPath });
+
+    assert.deepEqual(
+      history.map(({ author, text }) => ({ author, text })),
+      [
+        { author: "developer", text: "Fix the flaky export test" },
+        { author: "claude", text: "Fixed: the test now waits for the download." },
+        { author: "claude", text: "Yes, it passes on CI now." },
       ],
     );
   });

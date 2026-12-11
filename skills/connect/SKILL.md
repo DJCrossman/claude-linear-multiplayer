@@ -26,7 +26,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/watch-thread.mjs" --data-dir "${CLAUDE_PLUGI
 
 If there is no Monitor tool, tell the developer that replies from Linear will not arrive in this session.
 
-Then tell the developer in one or two sentences that this session's prompts and final replies are now mirrored to the issue's thread, and give the link from the output. If its `history:` line says earlier comments were added, also say in that sentence how many, and why it stopped if it did.
+Then tell the developer in one or two sentences that this session's prompts and final replies are now mirrored to the issue's thread, and give the link from the output. If its `history:` line says earlier comments were added, also say in that sentence how many, and why it stopped if it did. If the output has an `author:` line, pass it on in one more sentence.
 
 ## While connected
 

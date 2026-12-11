@@ -75,7 +75,7 @@ async function pollLinkedThread({ dataDir, sessionId, state }) {
 
 /** Fetches the thread's replies since the cursor and prints the ones Claude should see, then advances the cursor past the whole batch. */
 async function deliverNewReplies({ dataDir, sessionId, link, config }) {
-  const accessToken = await getAccessToken({ config, dataDir });
+  const accessToken = await getAccessToken({ config, dataDir, actor: "user" });
   const replies = await findThreadRepliesSince({
     config,
     accessToken,

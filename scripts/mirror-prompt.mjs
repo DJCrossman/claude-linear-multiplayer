@@ -41,7 +41,7 @@ async function mirrorTypedPrompt() {
     return;
   }
   const config = await loadConfig({ dataDir });
-  const accessToken = await getAccessToken({ config, dataDir });
+  const accessToken = await getAccessToken({ config, dataDir, actor: "user" });
   const commentId = randomUUID();
   await recordPostedComment({ dataDir, sessionId: hookInput.session_id, commentId });
   await createComment({

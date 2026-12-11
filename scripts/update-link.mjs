@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { loadConfig } from "../lib/config.mjs";
-import { getAccessToken } from "../lib/linear-auth.mjs";
-import { createComment } from "../lib/linear-client.mjs";
+import { createClaudeComment } from "../lib/linear-client.mjs";
 import { findLinkBySessionId, recordPostedComment, removeLink, saveLink } from "../lib/session-link.mjs";
 import { isWatcherPollingThread } from "../lib/watcher-check.mjs";
 
@@ -100,10 +99,14 @@ async function disconnectSession({ config, dataDir, link }) {
   }
 }
 
-/** Replies in the session's thread as the signed-in user, recording the comment id first so the watcher ignores it. */
+/** Replies in the session's thread as the Claude Multiplayer app (or the signed-in user without it), recording the comment id first so the watcher ignores it. */
 async function postThreadNote({ config, dataDir, link, body }) {
-  const accessToken = await getAccessToken({ config, dataDir });
   const id = randomUUID();
   await recordPostedComment({ dataDir, sessionId: link.sessionId, commentId: id });
-  await createComment({ config, accessToken, comment: { id, issueId: link.issue.id, parentId: link.rootCommentId, body } });
+  await createClaudeComment({
+    config,
+    dataDir,
+    shouldLabelAsClaude: false,
+    comment: { id, issueId: link.issue.id, parentId: link.rootCommentId, body },
+  });
 }

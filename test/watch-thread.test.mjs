@@ -63,6 +63,7 @@ describe("watch-thread", { skip: process.platform !== "darwin" && "the keychain 
 
   before(async () => {
     await saveTokens({
+      actor: "user",
       config: { keychainService, clientId: CLIENT_ID },
       tokens: { accessToken, refreshToken: "dummy-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
     });
@@ -77,8 +78,8 @@ describe("watch-thread", { skip: process.platform !== "darwin" && "the keychain 
   after(async () => {
     await stopWatchers([clock.watcher]);
     const output = [...watchers, clock.watcher].map((watcher) => `${watcher.lines.join("\n")}\n${watcher.stderr}`).join("\n");
-    await deleteTokens({ config: { keychainService, clientId: CLIENT_ID } });
-    await deleteTokens({ config: { keychainService: emptyKeychainService, clientId: CLIENT_ID } });
+    await deleteTokens({ actor: "user", config: { keychainService, clientId: CLIENT_ID } });
+    await deleteTokens({ actor: "user", config: { keychainService: emptyKeychainService, clientId: CLIENT_ID } });
     await fake.close();
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
     assert.ok(!output.includes(accessToken), "the access token appeared in a watcher's output");
@@ -232,13 +233,14 @@ describe("watch-thread", { skip: process.platform !== "darwin" && "the keychain 
 
     const config = { keychainService: emptyKeychainService, clientId: CLIENT_ID };
     await saveTokens({
+      actor: "user",
       config,
       tokens: { accessToken, refreshToken: "dummy-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
     });
     await waitFor({ isDone: () => watcher.lines.length >= 2, description: "the reply reaching stdout after sign-in" });
     assert.ok(watcher.lines[1].includes(JSON.stringify(reply.body)));
 
-    await deleteTokens({ config });
+    await deleteTokens({ actor: "user", config });
     await waitFor({ isDone: () => watcher.lines.length >= 3, description: "a second sign-in notice reaching stdout" });
     await waitForClockTicks({ fake, clock, ticks: 10 });
 

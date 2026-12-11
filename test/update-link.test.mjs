@@ -35,6 +35,7 @@ describe("update-link", { skip: process.platform !== "darwin" && "the keychain s
     fake = await startFakeLinear({ accessToken });
     keychainConfig = await loadConfig({ dataDir: await createDataDir({ fake, keychainService, tempDirs }) });
     await saveTokens({
+      actor: "user",
       config: keychainConfig,
       tokens: { accessToken, refreshToken: "dummy-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
     });
@@ -43,7 +44,7 @@ describe("update-link", { skip: process.platform !== "darwin" && "the keychain s
   beforeEach(() => fake.reset());
 
   after(async () => {
-    await deleteTokens({ config: keychainConfig });
+    await deleteTokens({ actor: "user", config: keychainConfig });
     await fake.close();
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   });

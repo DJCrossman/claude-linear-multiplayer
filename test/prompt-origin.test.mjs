@@ -48,6 +48,22 @@ describe("isDeveloperTypedPrompt", () => {
     assert.equal(await isDeveloperTypedPrompt({ hookInput }), false);
   });
 
+  test("rejects a peer prompt whose origin row follows a system reminder written for the same prompt", async () => {
+    const transcriptPath = join(dir, `${randomUUID()}.jsonl`);
+    const promptId = randomUUID();
+    await writeFile(
+      transcriptPath,
+      `${JSON.stringify({ type: "user", promptId, isMeta: true, message: { role: "user", content: "<system-reminder>Today is Thursday.</system-reminder>" } })}\n${JSON.stringify({ type: "user", promptId, isMeta: true, origin: { kind: "peer" } })}\n`,
+    );
+
+    assert.equal(
+      await isDeveloperTypedPrompt({
+        hookInput: { prompt: "Another Claude session sent a message: done", prompt_id: promptId, transcript_path: transcriptPath },
+      }),
+      false,
+    );
+  });
+
   test("honours a transcript row written after the check has started", async () => {
     const transcriptPath = join(dir, `${randomUUID()}.jsonl`);
     const promptId = randomUUID();

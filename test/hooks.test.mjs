@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { INBOUND_MARKER } from "../lib/config.mjs";
 import { loadPostedCommentIds, saveLink } from "../lib/session-link.mjs";
-import { deleteTokens, saveTokens } from "../lib/token-store.mjs";
+import { deleteTokens, loadTokens, saveTokens } from "../lib/token-store.mjs";
 
 const PROMPT_HOOK = fileURLToPath(new URL("../scripts/mirror-prompt.mjs", import.meta.url));
 const REPLY_HOOK = fileURLToPath(new URL("../scripts/mirror-reply.mjs", import.meta.url));
@@ -68,7 +68,7 @@ describe("outbound hooks", () => {
       const replyResult = await runHook({
         script: REPLY_HOOK,
         dataDir,
-        stdin: buildStopInput({ sessionId: link.sessionId, reply: "Fixed it." }),
+        stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "Fixed it." }),
       });
 
       assert.deepEqual(promptResult, { code: 0, stdout: "", stderr: "" });
@@ -105,13 +105,14 @@ describe("outbound hooks", () => {
   describe("on a connected session", { skip: process.platform !== "darwin" && "the keychain store is macOS only" }, () => {
     before(async () => {
       await saveTokens({
+        actor: "user",
         config: keychainConfig,
         tokens: { accessToken: dummyToken, refreshToken: "dummy-refresh", expiresAt: Date.now() + 365 * 86_400_000 },
       });
     });
 
     after(async () => {
-      await deleteTokens({ config: keychainConfig });
+      await deleteTokens({ actor: "user", config: keychainConfig });
     });
 
     test("mirrors a typed prompt as one reply in the session's thread", async () => {
@@ -140,7 +141,7 @@ describe("outbound hooks", () => {
       const result = await runHook({
         script: REPLY_HOOK,
         dataDir,
-        stdin: buildStopInput({ sessionId: link.sessionId, reply: "The flex container has no min-width." }),
+        stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "The flex container has no min-width." }),
       });
 
       assertQuiet({ result, dummyToken });
@@ -150,6 +151,43 @@ describe("outbound hooks", () => {
       assert.equal(request.variables.input.parentId, link.rootCommentId);
       assert.equal(request.variables.input.body, "**Claude:**\n\nThe flex container has no min-width.");
       assert.ok((await loadPostedCommentIds({ dataDir, sessionId: link.sessionId })).has(request.variables.input.id));
+    });
+
+    test("does not mirror the reply to a turn a watcher notice or another session started", async () => {
+      const link = await linkNewSession({ dataDir, status: "connected" });
+
+      for (const { prompt, originKind } of [
+        {
+          prompt:
+            '<task-notification>\n<summary>Monitor event: "Linear ENG-123 thread replies"</summary>\n<event>[Monitor expired after 30m with no events delivered.]</event>\n</task-notification>',
+          originKind: "task-notification",
+        },
+        { prompt: "Another Claude session sent a message: the API is deployed.", originKind: "peer" },
+      ]) {
+        const stdin = await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "Restarted the watcher.", prompt, originKind });
+        assertQuiet({ result: await runHook({ script: REPLY_HOOK, dataDir, stdin }), dummyToken });
+      }
+      assert.equal(fake.requests.length, 0);
+    });
+
+    test("mirrors the reply to a turn an inbound Linear reply started", async () => {
+      const link = await linkNewSession({ dataDir, status: "connected" });
+
+      const result = await runHook({
+        script: REPLY_HOOK,
+        dataDir,
+        stdin: await buildStopInput({
+          dataDir,
+          sessionId: link.sessionId,
+          reply: "The build is green again.",
+          prompt: `<task-notification>\n<event>${INBOUND_MARKER} Linear reply on ENG-123 from "Alex". Comment: "Is the build fixed?"</event>\n</task-notification>`,
+          originKind: "task-notification",
+        }),
+      });
+
+      assertQuiet({ result, dummyToken });
+      assert.equal(fake.requests.length, 1);
+      assert.equal(fake.requests[0].variables.input.body, "**Claude:**\n\nThe build is green again.");
     });
 
     test("does not mirror harness messages, inbound comments, other sessions' messages or plugin commands", async () => {
@@ -170,7 +208,7 @@ describe("outbound hooks", () => {
       const link = await linkNewSession({ dataDir, status: "connected" });
 
       for (const reply of [" \n ", undefined]) {
-        assertQuiet({ result: await runHook({ script: REPLY_HOOK, dataDir, stdin: buildStopInput({ sessionId: link.sessionId, reply }) }), dummyToken });
+        assertQuiet({ result: await runHook({ script: REPLY_HOOK, dataDir, stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply }) }), dummyToken });
       }
       assert.equal(fake.requests.length, 0);
     });
@@ -183,7 +221,7 @@ describe("outbound hooks", () => {
         result: await runHook({ script: PROMPT_HOOK, dataDir, stdin: await buildPromptInput({ dataDir, sessionId: link.sessionId, prompt: long }) }),
         dummyToken,
       });
-      assertQuiet({ result: await runHook({ script: REPLY_HOOK, dataDir, stdin: buildStopInput({ sessionId: link.sessionId, reply: long }) }), dummyToken });
+      assertQuiet({ result: await runHook({ script: REPLY_HOOK, dataDir, stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: long }) }), dummyToken });
 
       const [promptBody, replyBody] = fake.requests.map((request) => request.variables.input.body);
       assert.ok(promptBody.startsWith(`${"a".repeat(200)}\n\n`));
@@ -199,7 +237,7 @@ describe("outbound hooks", () => {
 
       for (const { script, stdin } of [
         { script: PROMPT_HOOK, stdin: await buildPromptInput({ dataDir, sessionId: link.sessionId, prompt: "Fix the flaky test" }) },
-        { script: REPLY_HOOK, stdin: buildStopInput({ sessionId: link.sessionId, reply: "Fixed the flaky test" }) },
+        { script: REPLY_HOOK, stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "Fixed the flaky test" }) },
       ]) {
         const result = await runHook({ script, dataDir, stdin });
 
@@ -211,6 +249,69 @@ describe("outbound hooks", () => {
         assert.ok(!result.stderr.includes(dummyToken));
       }
       assert.equal(fake.requests.length, 2);
+    });
+
+    describe("with the Claude Multiplayer app signed in", () => {
+      const appToken = `dummy-app-token-${randomBytes(12).toString("hex")}`;
+
+      before(async () => {
+        await saveTokens({
+          actor: "app",
+          config: keychainConfig,
+          tokens: { accessToken: appToken, refreshToken: "dummy-app-refresh", expiresAt: Date.now() + 365 * 86_400_000 },
+        });
+      });
+
+      after(async () => {
+        await deleteTokens({ actor: "app", config: keychainConfig });
+      });
+
+      test("posts Claude's reply as the app without the label, and the typed prompt as the developer", async () => {
+        const link = await linkNewSession({ dataDir, status: "connected" });
+
+        assertQuiet({
+          result: await runHook({
+            script: PROMPT_HOOK,
+            dataDir,
+            stdin: await buildPromptInput({ dataDir, sessionId: link.sessionId, prompt: "Why does the flex row overflow?" }),
+          }),
+          dummyToken,
+        });
+        assertQuiet({
+          result: await runHook({
+            script: REPLY_HOOK,
+            dataDir,
+            stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "The flex container has no min-width." }),
+          }),
+          dummyToken,
+        });
+
+        const [prompt, reply] = fake.requests;
+        assert.equal(prompt.authorization, `Bearer ${dummyToken}`);
+        assert.equal(prompt.variables.input.body, "Why does the flex row overflow?");
+        assert.equal(reply.authorization, `Bearer ${appToken}`);
+        assert.equal(reply.variables.input.body, "The flex container has no min-width.");
+      });
+
+      test("falls back to the developer's sign-in, with the label, when Linear rejects the app token", async () => {
+        const link = await linkNewSession({ dataDir, status: "connected" });
+        fake.rejectedAuthorization = `Bearer ${appToken}`;
+
+        const result = await runHook({
+          script: REPLY_HOOK,
+          dataDir,
+          stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "The flex container has no min-width." }),
+        });
+
+        assertQuiet({ result, dummyToken });
+        const [rejected, posted] = fake.requests;
+        assert.equal(rejected.authorization, `Bearer ${appToken}`);
+        assert.equal(posted.authorization, `Bearer ${dummyToken}`);
+        assert.equal(posted.variables.input.id, rejected.variables.input.id);
+        assert.equal(posted.variables.input.body, "**Claude:**\n\nThe flex container has no min-width.");
+        assert.equal(await loadTokens({ actor: "app", config: keychainConfig }), null);
+        assert.notEqual(await loadTokens({ actor: "user", config: keychainConfig }), null);
+      });
     });
   });
 });
@@ -256,14 +357,28 @@ async function buildPromptInput({ dataDir, sessionId, prompt, originKind = "huma
   });
 }
 
-/** Builds `Stop` stdin as observed from Claude Code. */
-function buildStopInput({ sessionId, reply }) {
+/**
+ * Builds `Stop` stdin as observed from Claude Code, with the transcript rows of the prompt that started the turn already
+ * written: a system reminder, then the row that carries the prompt's origin.
+ */
+async function buildStopInput({ dataDir, sessionId, reply, prompt = "Fix the flaky test", originKind = "human" }) {
+  const promptId = randomUUID();
+  const transcriptPath = join(dataDir, `${sessionId}-${promptId}.jsonl`);
+  await writeFile(
+    transcriptPath,
+    [
+      { type: "user", promptId, sessionId, isMeta: true, message: { role: "user", content: "<system-reminder>Today is Thursday.</system-reminder>" } },
+      { type: "user", promptId, sessionId, message: { role: "user", content: prompt }, origin: { kind: originKind } },
+    ]
+      .map((row) => `${JSON.stringify(row)}\n`)
+      .join(""),
+  );
   return JSON.stringify({
     session_id: sessionId,
-    transcript_path: join(tmpdir(), `${sessionId}.jsonl`),
+    transcript_path: transcriptPath,
     cwd: tmpdir(),
     scratchpad_dir: tmpdir(),
-    prompt_id: randomUUID(),
+    prompt_id: promptId,
     permission_mode: "default",
     hook_event_name: "Stop",
     stop_hook_active: false,
@@ -304,6 +419,10 @@ async function startFakeLinearGraphql() {
     }
     const { query, variables } = JSON.parse(body);
     fake.requests.push({ path: request.url, authorization: request.headers.authorization, query, variables });
+    if (request.headers.authorization === fake.rejectedAuthorization) {
+      response.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ errors: [{ message: "Authentication required" }] }));
+      return;
+    }
     if (fake.failWithStatus) {
       response.writeHead(fake.failWithStatus, { "content-type": "application/json" }).end(JSON.stringify({ errors: [{ message: "boom" }] }));
       return;
@@ -324,7 +443,7 @@ async function startFakeLinearGraphql() {
   const fake = {
     url: `http://127.0.0.1:${server.address().port}`,
     reset() {
-      Object.assign(fake, { requests: [], failWithStatus: null });
+      Object.assign(fake, { requests: [], failWithStatus: null, rejectedAuthorization: null });
     },
     async close() {
       server.closeAllConnections();

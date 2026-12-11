@@ -1,6 +1,6 @@
 {
   "name": "claude-linear-multiplayer",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Claude Code plugin that links a session to a Linear issue's comment thread.",
   "license": "MIT",

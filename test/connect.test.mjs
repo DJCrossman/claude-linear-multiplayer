@@ -43,6 +43,7 @@ const CONVERSATION = [
 describe("connect", { skip: process.platform !== "darwin" && "the keychain store is macOS only" }, () => {
   const keychainService = `claude-linear-multiplayer-test-${randomBytes(6).toString("hex")}`;
   const accessToken = `dummy-token-${randomBytes(12).toString("hex")}`;
+  const appAccessToken = `dummy-app-token-${randomBytes(12).toString("hex")}`;
   const tempDirs = [];
   let fake;
   let keychainConfig;
@@ -50,7 +51,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
   let plainDir;
 
   before(async () => {
-    fake = await startFakeLinear({ accessToken });
+    fake = await startFakeLinear({ accessToken, appAccessToken });
     gitDir = await mkdtemp(join(tmpdir(), "multiplayer-connect-git-"));
     tempDirs.push(gitDir);
     for (const args of [
@@ -64,6 +65,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     const dataDir = await createDataDir({ fake, keychainService, tempDirs });
     keychainConfig = await loadConfig({ dataDir });
     await saveTokens({
+      actor: "user",
       config: keychainConfig,
       tokens: { accessToken, refreshToken: "dummy-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
     });
@@ -72,7 +74,8 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
   beforeEach(() => fake.reset());
 
   after(async () => {
-    await deleteTokens({ config: keychainConfig });
+    await deleteTokens({ actor: "user", config: keychainConfig });
+    await deleteTokens({ actor: "app", config: keychainConfig });
     await fake.close();
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   });
@@ -110,8 +113,9 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
 
     const lines = result.stdout.trim().split("\n");
     assert.equal(lines[0], 'Connected to ENG-1 "Fix the login page" in workspace "Acme" as "Dana Smith".');
-    assert.equal(lines[1], "history: nothing earlier to add; no transcript was found for this session");
-    assert.equal(lines[2], `thread: https://linear.test/acme/issue/ENG-1#comment-${input.id}`);
+    assert.match(lines[1], /^author: Claude's comments show as you until the app sign-in is done/);
+    assert.equal(lines[2], "history: nothing earlier to add; no transcript was found for this session");
+    assert.equal(lines[3], `thread: https://linear.test/acme/issue/ENG-1#comment-${input.id}`);
     assert.equal(lines.at(-1), "watcher: not attached");
     assertNoToken({ result, accessToken });
   });
@@ -309,6 +313,38 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.equal(lines.at(-1), "watcher: not attached");
   });
 
+  test("with the app signed in, posts the root comment and Claude's earlier replies as the app and the developer's prompts as the developer", async () => {
+    const dataDir = await createDataDir({ fake, keychainService, tempDirs });
+    const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
+    await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
+    await saveTokens({
+      actor: "app",
+      config: keychainConfig,
+      tokens: { accessToken: appAccessToken, refreshToken: "dummy-app-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
+    });
+
+    const result = await runConnect({ dataDir, sessionId: "session-1", issue: "ENG-1", cwd: plainDir, claudeConfigDir });
+    await deleteTokens({ actor: "app", config: keychainConfig });
+
+    assert.equal(result.code, 0, result.stderr);
+    const creates = fake.requestsNamed("CreateComment");
+    assert.deepEqual(
+      creates.map(({ authorization, variables }) => ({ authorization, createdAt: variables.input.createdAt })),
+      [
+        { authorization: `Bearer ${appAccessToken}`, createdAt: undefined },
+        { authorization: `Bearer ${accessToken}`, createdAt: "2025-11-03T14:05:00.000Z" },
+        { authorization: `Bearer ${appAccessToken}`, createdAt: "2025-11-03T14:09:30.000Z" },
+        { authorization: `Bearer ${accessToken}`, createdAt: "2025-11-03T14:11:00.000Z" },
+      ],
+    );
+    assert.equal(
+      creates[2].variables.input.body,
+      "The callback drops the `returnTo` cookie before the redirect reads it, so it falls back.",
+    );
+    assert.doesNotMatch(result.stdout, /^author:/m);
+    assertNoToken({ result, accessToken: appAccessToken });
+  });
+
   test("keeps only the most recent earlier comments after a note saying how many were left out", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs, maxBackfilledComments: 2 });
     const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
@@ -448,8 +484,8 @@ function assertNoToken({ result, accessToken }) {
   assert.equal(result.stderr.includes(accessToken), false);
 }
 
-/** Starts a local stand-in for Linear's GraphQL API that records every request it gets. */
-async function startFakeLinear({ accessToken }) {
+/** Starts a local stand-in for Linear's GraphQL API that accepts the developer's and the app's token and records every request it gets. */
+async function startFakeLinear({ accessToken, appAccessToken }) {
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) {
@@ -458,7 +494,7 @@ async function startFakeLinear({ accessToken }) {
     const { query, variables } = JSON.parse(body);
     const name = /(?:query|mutation)\s+(\w+)/.exec(query)[1];
     fake.requests.push({ name, variables, authorization: request.headers.authorization, receivedAt: new Date().toISOString() });
-    if (request.headers.authorization !== `Bearer ${accessToken}`) {
+    if (![`Bearer ${accessToken}`, `Bearer ${appAccessToken}`].includes(request.headers.authorization)) {
       response.writeHead(401).end();
       return;
     }

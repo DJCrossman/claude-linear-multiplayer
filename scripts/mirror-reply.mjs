@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { loadConfig } from "../lib/config.mjs";
-import { getAccessToken } from "../lib/linear-auth.mjs";
-import { createComment } from "../lib/linear-client.mjs";
+import { createClaudeComment } from "../lib/linear-client.mjs";
+import { findTranscriptRowByPromptId, isTurnStartedByDeveloperOrLinear } from "../lib/prompt-origin.mjs";
 import { findLinkBySessionId, recordPostedComment } from "../lib/session-link.mjs";
 
 try {
@@ -15,7 +15,10 @@ try {
 }
 process.exitCode = 0;
 
-/** Posts Claude's last reply into the Linear thread of a connected session; does nothing for any other session or an empty reply. */
+/**
+ * Posts Claude's last reply into the Linear thread of a connected session when the developer or an inbound Linear reply
+ * started the turn; does nothing for any other session, turn or an empty reply.
+ */
 async function mirrorClaudeReply() {
   let stdin = "";
   process.stdin.setEncoding("utf8");
@@ -40,21 +43,25 @@ async function mirrorClaudeReply() {
   if (typeof reply !== "string" || reply.trim() === "") {
     return;
   }
+  const turnRow = await findTranscriptRowByPromptId({ transcriptPath: hookInput.transcript_path, promptId: hookInput.prompt_id });
+  if (turnRow !== null && !isTurnStartedByDeveloperOrLinear({ row: turnRow })) {
+    return;
+  }
   const config = await loadConfig({ dataDir });
-  const accessToken = await getAccessToken({ config, dataDir });
   const commentId = randomUUID();
   await recordPostedComment({ dataDir, sessionId: hookInput.session_id, commentId });
-  await createComment({
+  await createClaudeComment({
     config,
-    accessToken,
+    dataDir,
+    shouldLabelAsClaude: true,
     comment: {
       id: commentId,
       issueId: link.issue.id,
       parentId: link.rootCommentId,
       body:
         reply.length > config.maxMirroredCharacters
-          ? `**Claude:**\n\n${reply.slice(0, config.maxMirroredCharacters)}\n\n_(Truncated: ${reply.length - config.maxMirroredCharacters} more characters were not mirrored.)_`
-          : `**Claude:**\n\n${reply}`,
+          ? `${reply.slice(0, config.maxMirroredCharacters)}\n\n_(Truncated: ${reply.length - config.maxMirroredCharacters} more characters were not mirrored.)_`
+          : reply,
     },
   });
 }

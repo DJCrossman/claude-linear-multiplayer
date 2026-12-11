@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import { parseArgs, promisify } from "node:util";
 import { loadConfig } from "../lib/config.mjs";
 import { getAccessToken, SignInRequiredError, signIn } from "../lib/linear-auth.mjs";
-import { createComment, findIssueByIdentifier, loadViewer } from "../lib/linear-client.mjs";
+import { createClaudeComment, createComment, findIssueByIdentifier, loadViewer } from "../lib/linear-client.mjs";
 import { findLinkBySessionId, isValidSessionId, recordPostedComment, saveLink } from "../lib/session-link.mjs";
 import { findTranscriptBySessionId, loadMirrorableHistory } from "../lib/session-transcript.mjs";
+import { loadTokens } from "../lib/token-store.mjs";
 import { isWatcherPollingThread } from "../lib/watcher-check.mjs";
 
 try {
@@ -65,14 +66,14 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
 
   let accessToken;
   try {
-    accessToken = await getAccessToken({ config, dataDir });
+    accessToken = await getAccessToken({ config, dataDir, actor: "user" });
   } catch (error) {
     if (!(error instanceof SignInRequiredError)) {
       throw error;
     }
     console.log("Opening the browser for a one-time Linear sign-in; click Authorize there to continue.");
-    await signIn({ config, dataDir });
-    accessToken = await getAccessToken({ config, dataDir });
+    await signIn({ config, dataDir, actor: "user" });
+    accessToken = await getAccessToken({ config, dataDir, actor: "user" });
   }
 
   if (existing) {
@@ -104,9 +105,10 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
   }
 
   const gitBranch = await findGitBranch({ cwd: process.cwd() });
-  const rootComment = await createComment({
+  const rootComment = await createClaudeComment({
     config,
-    accessToken,
+    dataDir,
+    shouldLabelAsClaude: false,
     comment: {
       id: randomUUID(),
       issueId: issue.id,
@@ -136,6 +138,9 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
   console.log(
     `Connected to ${issue.identifier} ${JSON.stringify(issue.title.slice(0, 120))} in workspace ${JSON.stringify(viewer.workspaceName.slice(0, 120))} as ${JSON.stringify(viewer.name.slice(0, 120))}.`,
   );
+  if ((await loadTokens({ config, actor: "app" })) === null) {
+    console.log("author: Claude's comments show as you until the app sign-in is done (/linear-multiplayer:sign-in app).");
+  }
   if (includeHistory) {
     await postEarlierHistory({
       config,
@@ -164,8 +169,9 @@ async function findGitBranch({ cwd }) {
 }
 
 /**
- * Posts the session's earlier typed prompts and final replies into its thread one at a time, oldest first and dated when
- * they were written, and prints one line saying how many were added; a failed post stops the backfill but not the connect.
+ * Posts the session's earlier typed prompts (as the developer) and final replies (as Claude) into its thread one at a time,
+ * oldest first and dated when they were written, and prints one line saying how many were added; a failed post stops the
+ * backfill but not the connect.
  */
 async function postEarlierHistory({ config, accessToken, dataDir, sessionId, issueId, rootCommentId, history }) {
   if (history === null) {
@@ -178,18 +184,17 @@ async function postEarlierHistory({ config, accessToken, dataDir, sessionId, iss
   }
   const kept = history.slice(-config.maxBackfilledComments);
   const leftOutCount = history.length - kept.length;
-  const replies = kept.map((entry) => {
-    const label = entry.author === "claude" ? "**Claude:**\n\n" : "";
-    return {
-      writtenAt: Date.parse(entry.writtenAt),
-      body:
-        entry.text.length > config.maxMirroredCharacters
-          ? `${label}${entry.text.slice(0, config.maxMirroredCharacters)}\n\n_(Truncated: ${entry.text.length - config.maxMirroredCharacters} more characters were not mirrored.)_`
-          : `${label}${entry.text}`,
-    };
-  });
+  const replies = kept.map((entry) => ({
+    author: entry.author,
+    writtenAt: Date.parse(entry.writtenAt),
+    body:
+      entry.text.length > config.maxMirroredCharacters
+        ? `${entry.text.slice(0, config.maxMirroredCharacters)}\n\n_(Truncated: ${entry.text.length - config.maxMirroredCharacters} more characters were not mirrored.)_`
+        : entry.text,
+  }));
   if (leftOutCount > 0) {
     replies.unshift({
+      author: "plugin",
       writtenAt: replies[0].writtenAt - 1,
       body: `_(${leftOutCount} earlier prompts and replies from this session were left out.)_`,
     });
@@ -200,17 +205,18 @@ async function postEarlierHistory({ config, accessToken, dataDir, sessionId, iss
     const commentId = randomUUID();
     try {
       await recordPostedComment({ dataDir, sessionId, commentId });
-      await createComment({
-        config,
-        accessToken,
-        comment: {
-          id: commentId,
-          issueId,
-          parentId: rootCommentId,
-          body: reply.body,
-          ...(reply.writtenAt < Date.now() ? { createdAt: new Date(reply.writtenAt).toISOString() } : {}),
-        },
-      });
+      const comment = {
+        id: commentId,
+        issueId,
+        parentId: rootCommentId,
+        body: reply.body,
+        ...(reply.writtenAt < Date.now() ? { createdAt: new Date(reply.writtenAt).toISOString() } : {}),
+      };
+      if (reply.author === "developer") {
+        await createComment({ config, accessToken, comment });
+      } else {
+        await createClaudeComment({ config, dataDir, comment, shouldLabelAsClaude: reply.author === "claude" });
+      }
     } catch (error) {
       let reason = error.message.split("\n")[0].slice(0, 200);
       if (error.cause?.code) {

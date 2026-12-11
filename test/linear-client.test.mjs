@@ -43,7 +43,8 @@ describe("linear client", () => {
     server.close();
     server.closeAllConnections();
     if (process.platform === "darwin") {
-      await deleteTokens({ config });
+      await deleteTokens({ actor: "user", config });
+      await deleteTokens({ actor: "app", config });
     }
   });
 
@@ -172,12 +173,28 @@ describe("linear client", () => {
 
   it("ends the stored sign-in when Linear rejects the access token", { skip: process.platform !== "darwin" }, async () => {
     await saveTokens({
+      actor: "user",
       config,
       tokens: { accessToken: "test-access-token", refreshToken: "test-refresh-token", expiresAt: Date.now() + 3_600_000 },
     });
     answers.push({ status: 401, payload: { errors: [{ message: "Authentication required" }] } });
 
     await assert.rejects(loadViewer({ config, accessToken: "test-access-token" }), SignInRequiredError);
-    assert.equal(await loadTokens({ config }), null);
+    assert.equal(await loadTokens({ actor: "user", config }), null);
+  });
+
+  it("ends only the app's sign-in when Linear rejects the app's access token", { skip: process.platform !== "darwin" }, async () => {
+    for (const actor of ["user", "app"]) {
+      await saveTokens({
+        actor,
+        config,
+        tokens: { accessToken: `test-${actor}-access-token`, refreshToken: "test-refresh-token", expiresAt: Date.now() + 3_600_000 },
+      });
+    }
+    answers.push({ status: 401, payload: { errors: [{ message: "Authentication required" }] } });
+
+    await assert.rejects(loadViewer({ config, accessToken: "test-app-access-token" }), SignInRequiredError);
+    assert.equal(await loadTokens({ actor: "app", config }), null);
+    assert.equal((await loadTokens({ actor: "user", config })).accessToken, "test-user-access-token");
   });
 });
