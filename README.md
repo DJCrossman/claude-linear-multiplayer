@@ -19,7 +19,7 @@ There is no hosted service. Everything runs on your machine, inside your session
 
 ## Install
 
-There are two parts. The plugin goes into Claude Code, and the first connect authorizes the **Claude Multiplayer** application in your Linear workspace. There is no API key to paste and nothing to set up in Linear beforehand.
+There are two parts. The plugin goes into Claude Code, and the first connect signs you and the **Claude Multiplayer** application in to your Linear workspace. There is no API key to paste and nothing to set up in Linear beforehand.
 
 ### Claude Code in a terminal
 
@@ -46,7 +46,7 @@ Local sessions in the desktop app read the same settings as the terminal. Run th
 
 ### Linear
 
-Nothing is installed in Linear ahead of time. The first `/linear-multiplayer:connect` opens Linear's consent screen in your browser:
+Nothing is installed in Linear ahead of time. The first `/linear-multiplayer:connect` opens Linear's consent screen in your browser twice, first for you and then for the app (see [Sign in](#sign-in)):
 
 1. Check the workspace named at the top left of the page, and switch it there if you are signed in to more than one.
 2. Review the two permissions, "Read access to your workspace" and "Create issue comments for your workspace", and click **Authorize**.
@@ -64,12 +64,12 @@ In Linear the application is called **Claude Multiplayer**; in Claude Code the p
 
 The sign-in uses OAuth with PKCE and no client secret. It listens once on `http://localhost:47812/callback`, and stores the access and refresh tokens in your keychain (service `claude-linear-multiplayer`), nowhere else. Tokens are refreshed automatically.
 
-There are two sign-ins:
+Connect needs two sign-ins, and runs whichever is missing:
 
-- **The plain sign-in, as you.** The first connect runs it. Your prompts are always posted with it.
-- **The app sign-in**, `/linear-multiplayer:sign-in app`. It makes Claude's comments (its replies, the thread's first comment and the pause, resume and disconnect notes) show as **Claude Multiplayer**, with the app's name and icon, the way the Slack integration does. Only a workspace admin can approve it, and it has to be in the same workspace as your plain sign-in, which comes first.
+1. **Yours.** Your prompts are posted as you.
+2. **The app's.** Claude's comments (its replies, the thread's first comment and the pause, resume and disconnect notes) are posted as **Claude Multiplayer**, with the app's name and icon, the way the Slack integration does. A workspace admin has to click **Authorize** on this one, and it has to be in the same workspace as yours.
 
-Until the app sign-in is done, or if it lapses, everything is posted as you and Claude's replies start with a bold `Claude:` label so readers can tell them apart from your prompts.
+If the app sign-in lapses, Claude's comments are not posted until you run `/linear-multiplayer:sign-in app` again.
 
 To sign in again, for example to switch to another workspace, run `/linear-multiplayer:sign-in`. To sign out, delete the keychain items, then revoke the application in your Linear account settings:
 
@@ -77,17 +77,17 @@ To sign in again, for example to switch to another workspace, run `/linear-multi
 security delete-generic-password -s claude-linear-multiplayer
 ```
 
-Each run deletes one item, so run it a second time if you did the app sign-in.
+Each run deletes one item, so run it twice, once for each sign-in.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/linear-multiplayer:connect ENG-123 [no-history]` | Signs in if needed, posts a root comment on the issue (session title and git branch), posts the session's earlier prompts and replies, and starts mirroring. Takes the issue ID or a link to the issue. Add `no-history` to leave the earlier conversation out. |
+| `/linear-multiplayer:connect ENG-123 [no-history]` | Signs you and the app in if needed, posts a root comment on the issue (session title and git branch), posts the session's earlier prompts and replies, and starts mirroring. Takes the issue ID or a link to the issue. Add `no-history` to leave the earlier conversation out. |
 | `/linear-multiplayer:pause` | Stops mirroring in both directions. Replies written meanwhile are delivered on resume. |
 | `/linear-multiplayer:resume` | Starts mirroring again. Also use it after reopening a connected session. |
 | `/linear-multiplayer:disconnect` | Posts a closing note and forgets the link. |
-| `/linear-multiplayer:sign-in [app]` | Signs in to Linear again, or with `app` signs the Claude Multiplayer app in so Claude's comments show as the app. |
+| `/linear-multiplayer:sign-in [app]` | Signs in to Linear again, or with `app` signs the Claude Multiplayer app in again. |
 
 When a session connects partway through, connect also posts the prompts you typed earlier in the session and Claude's final reply of each turn, oldest first, each dated at the time it was originally written, so the thread reads like the whole session. Everything posted is visible to the whole Linear workspace, and each earlier comment can notify the issue's subscribers, so use `/linear-multiplayer:connect ENG-123 no-history` when the earlier conversation should stay out of Linear. Connecting again to the same issue does not post the history a second time.
 

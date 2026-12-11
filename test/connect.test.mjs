@@ -69,6 +69,11 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
       config: keychainConfig,
       tokens: { accessToken, refreshToken: "dummy-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
     });
+    await saveTokens({
+      actor: "app",
+      config: keychainConfig,
+      tokens: { accessToken: appAccessToken, refreshToken: "dummy-app-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
+    });
   });
 
   beforeEach(() => fake.reset());
@@ -97,7 +102,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.match(input.body, /Session: Fixing the login redirect/);
     assert.match(input.body, /Branch: `feature\/login-fix`/);
     assert.match(input.body, /within about 20 seconds/);
-    assert.equal(create.authorization, `Bearer ${accessToken}`);
+    assert.equal(create.authorization, `Bearer ${appAccessToken}`);
 
     const link = await findLinkBySessionId({ dataDir, sessionId: "session-1" });
     assert.deepEqual(link, {
@@ -113,10 +118,40 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
 
     const lines = result.stdout.trim().split("\n");
     assert.equal(lines[0], 'Connected to ENG-1 "Fix the login page" in workspace "Acme" as "Dana Smith".');
-    assert.match(lines[1], /^author: Claude's comments show as you until the app sign-in is done/);
-    assert.equal(lines[2], "history: nothing earlier to add; no transcript was found for this session");
-    assert.equal(lines[3], `thread: https://linear.test/acme/issue/ENG-1#comment-${input.id}`);
+    assert.equal(lines[1], "history: nothing earlier to add; no transcript was found for this session");
+    assert.equal(lines[2], `thread: https://linear.test/acme/issue/ENG-1#comment-${input.id}`);
     assert.equal(lines.at(-1), "watcher: not attached");
+    assertNoToken({ result, accessToken });
+    assertNoToken({ result, accessToken: appAccessToken });
+  });
+
+  test("fails with one line and posts nothing when the app sign-in cannot be done", async () => {
+    const busyServer = createServer();
+    busyServer.listen(0, "127.0.0.1");
+    await once(busyServer, "listening");
+    const dataDir = await createDataDir({
+      fake,
+      keychainService,
+      tempDirs,
+      callbackPort: busyServer.address().port,
+      authorizeUrl: `${fake.url}/authorize`,
+    });
+    await deleteTokens({ actor: "app", config: keychainConfig });
+
+    const result = await runConnect({ dataDir, sessionId: "session-1", issue: "ENG-1", cwd: plainDir });
+    busyServer.close();
+    await saveTokens({
+      actor: "app",
+      config: keychainConfig,
+      tokens: { accessToken: appAccessToken, refreshToken: "dummy-app-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
+    });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stdout, /a workspace admin has to click Authorize/);
+    assert.equal(result.stderr.trim().split("\n").length, 1);
+    assert.match(result.stderr, /^The Claude Multiplayer app sign-in did not finish, so nothing was posted: Port \d+ on localhost is busy/);
+    assert.equal(fake.requests.length, 0);
+    assert.equal(await findLinkBySessionId({ dataDir, sessionId: "session-1" }), null);
     assertNoToken({ result, accessToken });
   });
 
@@ -294,7 +329,7 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
         {
           issueId: "issue-uuid-1",
           parentId: root.id,
-          body: "**Claude:**\n\nThe callback drops the `returnTo` cookie before the redirect reads it,\n\n_(Truncated: 18 more characters were not mirrored.)_",
+          body: "The callback drops the `returnTo` cookie before the redirect reads it,\n\n_(Truncated: 18 more characters were not mirrored.)_",
           createdAt: "2025-11-03T14:09:30.000Z",
         },
         {
@@ -313,18 +348,12 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
     assert.equal(lines.at(-1), "watcher: not attached");
   });
 
-  test("with the app signed in, posts the root comment and Claude's earlier replies as the app and the developer's prompts as the developer", async () => {
+  test("posts the root comment and Claude's earlier replies as the app and the developer's prompts as the developer", async () => {
     const dataDir = await createDataDir({ fake, keychainService, tempDirs });
     const claudeConfigDir = await createClaudeConfigDir({ tempDirs });
     await writeTranscript({ claudeConfigDir, sessionId: "session-1", messages: CONVERSATION });
-    await saveTokens({
-      actor: "app",
-      config: keychainConfig,
-      tokens: { accessToken: appAccessToken, refreshToken: "dummy-app-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
-    });
 
     const result = await runConnect({ dataDir, sessionId: "session-1", issue: "ENG-1", cwd: plainDir, claudeConfigDir });
-    await deleteTokens({ actor: "app", config: keychainConfig });
 
     assert.equal(result.code, 0, result.stderr);
     const creates = fake.requestsNamed("CreateComment");
@@ -341,7 +370,6 @@ describe("connect", { skip: process.platform !== "darwin" && "the keychain store
       creates[2].variables.input.body,
       "The callback drops the `returnTo` cookie before the redirect reads it, so it falls back.",
     );
-    assert.doesNotMatch(result.stdout, /^author:/m);
     assertNoToken({ result, accessToken: appAccessToken });
   });
 

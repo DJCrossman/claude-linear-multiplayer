@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { loadConfig } from "../lib/config.mjs";
-import { createClaudeComment } from "../lib/linear-client.mjs";
+import { getAccessToken } from "../lib/linear-auth.mjs";
+import { createComment } from "../lib/linear-client.mjs";
 import { findTranscriptRowByPromptId, isTurnStartedByMonitorNotice } from "../lib/prompt-origin.mjs";
 import { findLinkBySessionId, recordPostedComment } from "../lib/session-link.mjs";
 
@@ -16,8 +17,8 @@ try {
 process.exitCode = 0;
 
 /**
- * Posts Claude's last reply into the Linear thread of a connected session unless a Monitor notice, such as the watcher
- * running out, started the turn; does nothing for any other session, that turn or an empty reply.
+ * Posts Claude's last reply into the Linear thread of a connected session as the Claude Multiplayer app, unless a Monitor
+ * notice, such as the watcher running out, started the turn; does nothing for any other session, that turn or an empty reply.
  */
 async function mirrorClaudeReply() {
   let stdin = "";
@@ -50,10 +51,9 @@ async function mirrorClaudeReply() {
   const config = await loadConfig({ dataDir });
   const commentId = randomUUID();
   await recordPostedComment({ dataDir, sessionId: hookInput.session_id, commentId });
-  await createClaudeComment({
+  await createComment({
     config,
-    dataDir,
-    shouldLabelAsClaude: true,
+    accessToken: await getAccessToken({ config, dataDir, actor: "app" }),
     comment: {
       id: commentId,
       issueId: link.issue.id,

@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { parseArgs, promisify } from "node:util";
+import { signInAsApp } from "../lib/app-sign-in.mjs";
 import { loadConfig } from "../lib/config.mjs";
 import { getAccessToken, SignInRequiredError, signIn } from "../lib/linear-auth.mjs";
-import { createClaudeComment, createComment, findIssueByIdentifier, loadViewer } from "../lib/linear-client.mjs";
+import { createComment, findIssueByIdentifier, loadViewer } from "../lib/linear-client.mjs";
 import { findLinkBySessionId, isValidSessionId, recordPostedComment, saveLink } from "../lib/session-link.mjs";
 import { findTranscriptBySessionId, loadMirrorableHistory } from "../lib/session-transcript.mjs";
-import { loadTokens } from "../lib/token-store.mjs";
 import { isWatcherPollingThread } from "../lib/watcher-check.mjs";
 
 try {
@@ -50,8 +50,8 @@ try {
 }
 
 /**
- * Links this session to a Linear issue by opening a thread on it, optionally posts the session's earlier history there,
- * then reports whether a watcher is polling that thread.
+ * Links this session to a Linear issue by opening a thread on it, once both the developer and the Claude Multiplayer app
+ * are signed in, optionally posts the session's earlier history there, then reports whether a watcher is polling that thread.
  */
 async function connectSession({ dataDir, sessionId, identifier, sessionTitle, includeHistory }) {
   const config = await loadConfig({ dataDir });
@@ -74,6 +74,21 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
     console.log("Opening the browser for a one-time Linear sign-in; click Authorize there to continue.");
     await signIn({ config, dataDir, actor: "user" });
     accessToken = await getAccessToken({ config, dataDir, actor: "user" });
+  }
+
+  let appAccessToken;
+  try {
+    appAccessToken = await getAccessToken({ config, dataDir, actor: "app" });
+  } catch (error) {
+    if (!(error instanceof SignInRequiredError)) {
+      throw error;
+    }
+    try {
+      await signInAsApp({ config, dataDir });
+    } catch (signInError) {
+      throw new Error(`The Claude Multiplayer app sign-in did not finish, so nothing was posted: ${signInError.message}`);
+    }
+    appAccessToken = await getAccessToken({ config, dataDir, actor: "app" });
   }
 
   if (existing) {
@@ -105,10 +120,9 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
   }
 
   const gitBranch = await findGitBranch({ cwd: process.cwd() });
-  const rootComment = await createClaudeComment({
+  const rootComment = await createComment({
     config,
-    dataDir,
-    shouldLabelAsClaude: false,
+    accessToken: appAccessToken,
     comment: {
       id: randomUUID(),
       issueId: issue.id,
@@ -138,13 +152,11 @@ async function connectSession({ dataDir, sessionId, identifier, sessionTitle, in
   console.log(
     `Connected to ${issue.identifier} ${JSON.stringify(issue.title.slice(0, 120))} in workspace ${JSON.stringify(viewer.workspaceName.slice(0, 120))} as ${JSON.stringify(viewer.name.slice(0, 120))}.`,
   );
-  if ((await loadTokens({ config, actor: "app" })) === null) {
-    console.log("author: Claude's comments show as you until the app sign-in is done (/linear-multiplayer:sign-in app).");
-  }
   if (includeHistory) {
     await postEarlierHistory({
       config,
       accessToken,
+      appAccessToken,
       dataDir,
       sessionId,
       issueId: issue.id,
@@ -169,11 +181,11 @@ async function findGitBranch({ cwd }) {
 }
 
 /**
- * Posts the session's earlier typed prompts (as the developer) and final replies (as Claude) into its thread one at a time,
+ * Posts the session's earlier typed prompts (as the developer) and final replies (as the app) into its thread one at a time,
  * oldest first and dated when they were written, and prints one line saying how many were added; a failed post stops the
  * backfill but not the connect.
  */
-async function postEarlierHistory({ config, accessToken, dataDir, sessionId, issueId, rootCommentId, history }) {
+async function postEarlierHistory({ config, accessToken, appAccessToken, dataDir, sessionId, issueId, rootCommentId, history }) {
   if (history === null) {
     console.log("history: nothing earlier to add; no transcript was found for this session");
     return;
@@ -205,18 +217,17 @@ async function postEarlierHistory({ config, accessToken, dataDir, sessionId, iss
     const commentId = randomUUID();
     try {
       await recordPostedComment({ dataDir, sessionId, commentId });
-      const comment = {
-        id: commentId,
-        issueId,
-        parentId: rootCommentId,
-        body: reply.body,
-        ...(reply.writtenAt < Date.now() ? { createdAt: new Date(reply.writtenAt).toISOString() } : {}),
-      };
-      if (reply.author === "developer") {
-        await createComment({ config, accessToken, comment });
-      } else {
-        await createClaudeComment({ config, dataDir, comment, shouldLabelAsClaude: reply.author === "claude" });
-      }
+      await createComment({
+        config,
+        accessToken: reply.author === "developer" ? accessToken : appAccessToken,
+        comment: {
+          id: commentId,
+          issueId,
+          parentId: rootCommentId,
+          body: reply.body,
+          ...(reply.writtenAt < Date.now() ? { createdAt: new Date(reply.writtenAt).toISOString() } : {}),
+        },
+      });
     } catch (error) {
       let reason = error.message.split("\n")[0].slice(0, 200);
       if (error.cause?.code) {

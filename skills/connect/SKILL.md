@@ -8,7 +8,7 @@ The Linear issue given with this command is: `$0`
 
 If that is blank or looks like neither an issue id such as ENG-123 nor a link to a Linear issue, ask the developer which Linear issue to connect to and run nothing until they answer.
 
-Otherwise write a session title yourself: at most 80 characters saying what this session is working on, with no secrets, credentials or private file contents, and no double quotes, backticks or `$` signs, so the shell passes it through unchanged. Then run this command with a 5-minute timeout, because the first run opens the browser for a one-time Linear sign-in and waits for the developer to click Authorize:
+Otherwise write a session title yourself: at most 80 characters saying what this session is working on, with no secrets, credentials or private file contents, and no double quotes, backticks or `$` signs, so the shell passes it through unchanged. Then run this command with a 10-minute timeout, because the first run opens the browser twice and waits for Authorize to be clicked each time: once for the developer's own Linear sign-in, then once for the Claude Multiplayer app's, which a workspace admin has to approve:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/scripts/connect.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --session "${CLAUDE_SESSION_ID}" --issue "$0" --title "<title>"
@@ -26,7 +26,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/watch-thread.mjs" --data-dir "${CLAUDE_PLUGI
 
 If there is no Monitor tool, tell the developer that replies from Linear will not arrive in this session.
 
-Then tell the developer in one or two sentences that this session's prompts and final replies are now mirrored to the issue's thread, and give the link from the output. If its `history:` line says earlier comments were added, also say in that sentence how many, and why it stopped if it did. If the output has an `author:` line, pass it on in one more sentence.
+Then tell the developer in one or two sentences that this session's prompts and final replies are now mirrored to the issue's thread, and give the link from the output. If its `history:` line says earlier comments were added, also say in that sentence how many, and why it stopped if it did.
 
 ## While connected
 

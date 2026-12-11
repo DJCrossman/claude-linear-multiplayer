@@ -21,6 +21,7 @@ describe("outbound hooks", () => {
     keychainService: `claude-linear-multiplayer-test-${randomBytes(6).toString("hex")}`,
   };
   const dummyToken = `dummy-token-${randomBytes(12).toString("hex")}`;
+  const appToken = `dummy-app-token-${randomBytes(12).toString("hex")}`;
   let fake;
   let dataDir;
 
@@ -111,8 +112,17 @@ describe("outbound hooks", () => {
       });
     });
 
+    beforeEach(async () => {
+      await saveTokens({
+        actor: "app",
+        config: keychainConfig,
+        tokens: { accessToken: appToken, refreshToken: "dummy-app-refresh", expiresAt: Date.now() + 365 * 86_400_000 },
+      });
+    });
+
     after(async () => {
       await deleteTokens({ actor: "user", config: keychainConfig });
+      await deleteTokens({ actor: "app", config: keychainConfig });
     });
 
     test("mirrors a typed prompt as one reply in the session's thread", async () => {
@@ -135,7 +145,7 @@ describe("outbound hooks", () => {
       assert.ok((await loadPostedCommentIds({ dataDir, sessionId: link.sessionId })).has(request.variables.input.id));
     });
 
-    test("mirrors Claude's reply under a Claude heading", async () => {
+    test("mirrors Claude's reply as the Claude Multiplayer app", async () => {
       const link = await linkNewSession({ dataDir, status: "connected" });
 
       const result = await runHook({
@@ -147,9 +157,10 @@ describe("outbound hooks", () => {
       assertQuiet({ result, dummyToken });
       assert.equal(fake.requests.length, 1);
       const [request] = fake.requests;
+      assert.equal(request.authorization, `Bearer ${appToken}`);
       assert.equal(request.variables.input.issueId, link.issue.id);
       assert.equal(request.variables.input.parentId, link.rootCommentId);
-      assert.equal(request.variables.input.body, "**Claude:**\n\nThe flex container has no min-width.");
+      assert.equal(request.variables.input.body, "The flex container has no min-width.");
       assert.ok((await loadPostedCommentIds({ dataDir, sessionId: link.sessionId })).has(request.variables.input.id));
     });
 
@@ -185,7 +196,7 @@ describe("outbound hooks", () => {
 
       assertQuiet({ result, dummyToken });
       assert.equal(fake.requests.length, 1);
-      assert.equal(fake.requests[0].variables.input.body, "**Claude:**\n\nThe six branches are ready for your review.");
+      assert.equal(fake.requests[0].variables.input.body, "The six branches are ready for your review.");
     });
 
     test("mirrors the reply to a turn an inbound Linear reply started", async () => {
@@ -205,7 +216,7 @@ describe("outbound hooks", () => {
 
       assertQuiet({ result, dummyToken });
       assert.equal(fake.requests.length, 1);
-      assert.equal(fake.requests[0].variables.input.body, "**Claude:**\n\nThe build is green again.");
+      assert.equal(fake.requests[0].variables.input.body, "The build is green again.");
     });
 
     test("does not mirror harness messages, inbound comments, other sessions' messages or plugin commands", async () => {
@@ -245,7 +256,7 @@ describe("outbound hooks", () => {
       assert.ok(promptBody.startsWith(`${"a".repeat(200)}\n\n`));
       assert.doesNotMatch(promptBody, /b/);
       assert.match(promptBody, /Truncated: 50 more characters/);
-      assert.ok(replyBody.startsWith(`**Claude:**\n\n${"a".repeat(200)}\n\n`));
+      assert.ok(replyBody.startsWith(`${"a".repeat(200)}\n\n`));
       assert.match(replyBody, /Truncated: 50 more characters/);
     });
 
@@ -269,67 +280,42 @@ describe("outbound hooks", () => {
       assert.equal(fake.requests.length, 2);
     });
 
-    describe("with the Claude Multiplayer app signed in", () => {
-      const appToken = `dummy-app-token-${randomBytes(12).toString("hex")}`;
+    test("posts nothing and asks for the app sign-in when the app is not signed in", async () => {
+      const link = await linkNewSession({ dataDir, status: "connected" });
+      await deleteTokens({ actor: "app", config: keychainConfig });
 
-      before(async () => {
-        await saveTokens({
-          actor: "app",
-          config: keychainConfig,
-          tokens: { accessToken: appToken, refreshToken: "dummy-app-refresh", expiresAt: Date.now() + 365 * 86_400_000 },
-        });
+      const result = await runHook({
+        script: REPLY_HOOK,
+        dataDir,
+        stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "The flex container has no min-width." }),
       });
 
-      after(async () => {
-        await deleteTokens({ actor: "app", config: keychainConfig });
+      assert.equal(result.code, 0);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /^multiplayer: Claude's reply was not mirrored to Linear: .*\/linear-multiplayer:sign-in app\b.*\n$/);
+      assert.equal(fake.requests.length, 0);
+    });
+
+    test("posts nothing, ends the app sign-in and asks for it again when Linear rejects the app token", async () => {
+      const link = await linkNewSession({ dataDir, status: "connected" });
+      fake.rejectedAuthorization = `Bearer ${appToken}`;
+
+      const result = await runHook({
+        script: REPLY_HOOK,
+        dataDir,
+        stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "The flex container has no min-width." }),
       });
 
-      test("posts Claude's reply as the app without the label, and the typed prompt as the developer", async () => {
-        const link = await linkNewSession({ dataDir, status: "connected" });
-
-        assertQuiet({
-          result: await runHook({
-            script: PROMPT_HOOK,
-            dataDir,
-            stdin: await buildPromptInput({ dataDir, sessionId: link.sessionId, prompt: "Why does the flex row overflow?" }),
-          }),
-          dummyToken,
-        });
-        assertQuiet({
-          result: await runHook({
-            script: REPLY_HOOK,
-            dataDir,
-            stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "The flex container has no min-width." }),
-          }),
-          dummyToken,
-        });
-
-        const [prompt, reply] = fake.requests;
-        assert.equal(prompt.authorization, `Bearer ${dummyToken}`);
-        assert.equal(prompt.variables.input.body, "Why does the flex row overflow?");
-        assert.equal(reply.authorization, `Bearer ${appToken}`);
-        assert.equal(reply.variables.input.body, "The flex container has no min-width.");
-      });
-
-      test("falls back to the developer's sign-in, with the label, when Linear rejects the app token", async () => {
-        const link = await linkNewSession({ dataDir, status: "connected" });
-        fake.rejectedAuthorization = `Bearer ${appToken}`;
-
-        const result = await runHook({
-          script: REPLY_HOOK,
-          dataDir,
-          stdin: await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "The flex container has no min-width." }),
-        });
-
-        assertQuiet({ result, dummyToken });
-        const [rejected, posted] = fake.requests;
-        assert.equal(rejected.authorization, `Bearer ${appToken}`);
-        assert.equal(posted.authorization, `Bearer ${dummyToken}`);
-        assert.equal(posted.variables.input.id, rejected.variables.input.id);
-        assert.equal(posted.variables.input.body, "**Claude:**\n\nThe flex container has no min-width.");
-        assert.equal(await loadTokens({ actor: "app", config: keychainConfig }), null);
-        assert.notEqual(await loadTokens({ actor: "user", config: keychainConfig }), null);
-      });
+      assert.equal(result.code, 0);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /^multiplayer: Claude's reply was not mirrored to Linear: .*\/linear-multiplayer:sign-in app\b.*\n$/);
+      assert.ok(!result.stderr.includes(appToken));
+      assert.deepEqual(
+        fake.requests.map(({ authorization }) => authorization),
+        [`Bearer ${appToken}`],
+      );
+      assert.equal(await loadTokens({ actor: "app", config: keychainConfig }), null);
+      assert.notEqual(await loadTokens({ actor: "user", config: keychainConfig }), null);
     });
   });
 });

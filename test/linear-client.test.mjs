@@ -193,7 +193,10 @@ describe("linear client", () => {
     }
     answers.push({ status: 401, payload: { errors: [{ message: "Authentication required" }] } });
 
-    await assert.rejects(loadViewer({ config, accessToken: "test-app-access-token" }), SignInRequiredError);
+    await assert.rejects(
+      loadViewer({ config, accessToken: "test-app-access-token" }),
+      (error) => error instanceof SignInRequiredError && error.message.includes("/linear-multiplayer:sign-in app"),
+    );
     assert.equal(await loadTokens({ actor: "app", config }), null);
     assert.equal((await loadTokens({ actor: "user", config })).accessToken, "test-user-access-token");
   });

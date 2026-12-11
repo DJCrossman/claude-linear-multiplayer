@@ -26,25 +26,25 @@ const LINK = {
 
 describe("update-link", { skip: process.platform !== "darwin" && "the keychain store is macOS only" }, () => {
   const keychainService = `claude-linear-multiplayer-test-${randomBytes(6).toString("hex")}`;
-  const accessToken = `dummy-token-${randomBytes(12).toString("hex")}`;
+  const appAccessToken = `dummy-app-token-${randomBytes(12).toString("hex")}`;
   const tempDirs = [];
   let fake;
   let keychainConfig;
 
   before(async () => {
-    fake = await startFakeLinear({ accessToken });
+    fake = await startFakeLinear({ accessToken: appAccessToken });
     keychainConfig = await loadConfig({ dataDir: await createDataDir({ fake, keychainService, tempDirs }) });
     await saveTokens({
-      actor: "user",
+      actor: "app",
       config: keychainConfig,
-      tokens: { accessToken, refreshToken: "dummy-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
+      tokens: { accessToken: appAccessToken, refreshToken: "dummy-app-refresh", expiresAt: Date.now() + 365 * 24 * 3_600_000 },
     });
   });
 
   beforeEach(() => fake.reset());
 
   after(async () => {
-    await deleteTokens({ actor: "user", config: keychainConfig });
+    await deleteTokens({ actor: "app", config: keychainConfig });
     await fake.close();
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   });
@@ -67,7 +67,7 @@ describe("update-link", { skip: process.platform !== "darwin" && "the keychain s
     );
     assert.ok((await loadPostedCommentIds({ dataDir, sessionId: "session-1" })).has(note.input.id));
     assert.equal(result.stdout.trim(), "Paused mirroring to ENG-1.");
-    assertNoToken({ result, accessToken });
+    assertNoToken({ result, accessToken: appAccessToken });
   });
 
   test("resume marks the link connected, leaves a note and reports the watcher", async () => {
@@ -84,7 +84,7 @@ describe("update-link", { skip: process.platform !== "darwin" && "the keychain s
     assert.equal(note.input.body, "Mirroring resumed.");
     assert.ok((await loadPostedCommentIds({ dataDir, sessionId: "session-1" })).has(note.input.id));
     assert.deepEqual(result.stdout.trim().split("\n"), ["Resumed mirroring to ENG-1.", "watcher: not attached"]);
-    assertNoToken({ result, accessToken });
+    assertNoToken({ result, accessToken: appAccessToken });
   });
 
   test("disconnect leaves a note in the thread and then forgets the link", async () => {
@@ -101,7 +101,7 @@ describe("update-link", { skip: process.platform !== "darwin" && "the keychain s
     assert.equal(note.input.body, "Claude Code session disconnected. Replies in this thread no longer reach it.");
     assert.match(note.input.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(result.stdout.trim(), "Disconnected from ENG-1.");
-    assertNoToken({ result, accessToken });
+    assertNoToken({ result, accessToken: appAccessToken });
   });
 
   test("says so and sends nothing when the session is not connected", async () => {
@@ -128,7 +128,7 @@ describe("update-link", { skip: process.platform !== "darwin" && "the keychain s
     assert.match(lines[1], /could not be posted/);
     assert.equal(lines.length, 2);
     assert.doesNotMatch(result.stdout, /internal failure detail/);
-    assertNoToken({ result, accessToken });
+    assertNoToken({ result, accessToken: appAccessToken });
   });
 
   test("still disconnects when the note cannot be posted", async () => {
@@ -141,7 +141,7 @@ describe("update-link", { skip: process.platform !== "darwin" && "the keychain s
     assert.equal(result.code, 0, result.stderr);
     assert.equal(await findLinkBySessionId({ dataDir, sessionId: "session-1" }), null);
     assert.match(result.stdout, /^Disconnected from ENG-1\.\n.*could not be posted/);
-    assertNoToken({ result, accessToken });
+    assertNoToken({ result, accessToken: appAccessToken });
   });
 });
 
