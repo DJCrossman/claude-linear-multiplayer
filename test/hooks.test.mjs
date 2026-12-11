@@ -153,21 +153,39 @@ describe("outbound hooks", () => {
       assert.ok((await loadPostedCommentIds({ dataDir, sessionId: link.sessionId })).has(request.variables.input.id));
     });
 
-    test("does not mirror the reply to a turn a watcher notice or another session started", async () => {
+    test("does not mirror the reply to a turn a watcher notice started", async () => {
       const link = await linkNewSession({ dataDir, status: "connected" });
 
-      for (const { prompt, originKind } of [
-        {
-          prompt:
-            '<task-notification>\n<summary>Monitor event: "Linear ENG-123 thread replies"</summary>\n<event>[Monitor expired after 30m with no events delivered.]</event>\n</task-notification>',
-          originKind: "task-notification",
-        },
-        { prompt: "Another Claude session sent a message: the API is deployed.", originKind: "peer" },
-      ]) {
-        const stdin = await buildStopInput({ dataDir, sessionId: link.sessionId, reply: "Restarted the watcher.", prompt, originKind });
-        assertQuiet({ result: await runHook({ script: REPLY_HOOK, dataDir, stdin }), dummyToken });
-      }
+      const stdin = await buildStopInput({
+        dataDir,
+        sessionId: link.sessionId,
+        reply: "Restarted the watcher.",
+        prompt:
+          '<task-notification>\n<summary>Monitor event: "Linear ENG-123 thread replies"</summary>\n<event>[Monitor expired after 30m with no events delivered.]</event>\n</task-notification>',
+        originKind: "task-notification",
+      });
+      assertQuiet({ result: await runHook({ script: REPLY_HOOK, dataDir, stdin }), dummyToken });
       assert.equal(fake.requests.length, 0);
+    });
+
+    test("mirrors the reply to a turn a sub-agent's report started", async () => {
+      const link = await linkNewSession({ dataDir, status: "connected" });
+
+      const result = await runHook({
+        script: REPLY_HOOK,
+        dataDir,
+        stdin: await buildStopInput({
+          dataDir,
+          sessionId: link.sessionId,
+          reply: "The six branches are ready for your review.",
+          prompt: "Another Claude session sent a message: the build agent finished.",
+          originKind: "peer",
+        }),
+      });
+
+      assertQuiet({ result, dummyToken });
+      assert.equal(fake.requests.length, 1);
+      assert.equal(fake.requests[0].variables.input.body, "**Claude:**\n\nThe six branches are ready for your review.");
     });
 
     test("mirrors the reply to a turn an inbound Linear reply started", async () => {

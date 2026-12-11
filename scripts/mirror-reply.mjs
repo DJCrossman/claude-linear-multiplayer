@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { loadConfig } from "../lib/config.mjs";
 import { createClaudeComment } from "../lib/linear-client.mjs";
-import { findTranscriptRowByPromptId, isTurnStartedByDeveloperOrLinear } from "../lib/prompt-origin.mjs";
+import { findTranscriptRowByPromptId, isTurnStartedByMonitorNotice } from "../lib/prompt-origin.mjs";
 import { findLinkBySessionId, recordPostedComment } from "../lib/session-link.mjs";
 
 try {
@@ -16,8 +16,8 @@ try {
 process.exitCode = 0;
 
 /**
- * Posts Claude's last reply into the Linear thread of a connected session when the developer or an inbound Linear reply
- * started the turn; does nothing for any other session, turn or an empty reply.
+ * Posts Claude's last reply into the Linear thread of a connected session unless a Monitor notice, such as the watcher
+ * running out, started the turn; does nothing for any other session, that turn or an empty reply.
  */
 async function mirrorClaudeReply() {
   let stdin = "";
@@ -44,7 +44,7 @@ async function mirrorClaudeReply() {
     return;
   }
   const turnRow = await findTranscriptRowByPromptId({ transcriptPath: hookInput.transcript_path, promptId: hookInput.prompt_id });
-  if (turnRow !== null && !isTurnStartedByDeveloperOrLinear({ row: turnRow })) {
+  if (turnRow !== null && isTurnStartedByMonitorNotice({ row: turnRow })) {
     return;
   }
   const config = await loadConfig({ dataDir });

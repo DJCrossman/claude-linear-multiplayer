@@ -183,7 +183,7 @@ describe("loadMirrorableHistory", () => {
     );
   });
 
-  test("leaves out the turns a watcher notice or another session started, and keeps the ones an inbound Linear reply started", async () => {
+  test("leaves out the turns a watcher notice started, and keeps the ones another session or an inbound Linear reply started", async () => {
     const transcriptPath = join(dir, `${randomUUID()}.jsonl`);
     const reminder = { role: "user", content: "<system-reminder>Today is Thursday.</system-reminder>" };
     await writeFile(
@@ -224,6 +224,7 @@ describe("loadMirrorableHistory", () => {
       [
         { author: "developer", text: "Fix the flaky export test" },
         { author: "claude", text: "Fixed: the test now waits for the download." },
+        { author: "claude", text: "Noted, the API is deployed." },
         { author: "claude", text: "Yes, it passes on CI now." },
       ],
     );

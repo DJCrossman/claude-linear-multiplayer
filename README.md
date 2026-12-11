@@ -105,7 +105,7 @@ A reply in the thread arrives as one line that names the commenter and says it i
 - **Linear commenters can converse, not act.** Edits, pushes and permission prompts wait for you at the keyboard.
 - **Everything mirrored is visible to the whole Linear workspace**, including whatever you type in a prompt. Pause before pasting anything sensitive.
 - **Only prompts and final replies are mirrored.** Tool calls, diffs, intermediate messages and sub-agent output are not.
-- Prompts you did not type (scheduled prompts, sub-agent reports, messages from other sessions, and the inbound Linear comments themselves) are not mirrored. Claude's reply is mirrored only when your prompt or a Linear reply started the turn, so turns that only restart the watcher or answer a sub-agent stay out of the thread, now and in the earlier conversation. Claude Code does not document a way to tell these apart, so the plugin recognises them by their wrapper text and by the session transcript; treat that as best effort.
+- Prompts you did not type (scheduled prompts, sub-agent reports, messages from other sessions, and the inbound Linear comments themselves) are not mirrored. Claude's reply is mirrored for every turn except one a Monitor notice started, such as the watcher running out, so those turns stay out of the thread, now and in the earlier conversation. Replies to sub-agent reports are still mirrored. Claude Code does not document a way to tell these apart, so the plugin recognises them by their wrapper text and by the session transcript; treat that as best effort.
 - One Linear workspace per machine at a time.
 
 ## Settings
